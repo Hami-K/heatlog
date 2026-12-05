@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use super::{cpu_throttle_flags, Cooling, Summary};
+use super::{Cooling, Summary};
 use crate::session::Session;
 
 pub struct Cause {
@@ -15,27 +15,9 @@ pub struct Cause {
     pub detail: String,
 }
 
-/// Samples where something was holding performance back: the GPU said so,
-/// or the CPU clock-drop estimate fired.
-fn slow_samples(session: &Session) -> Vec<bool> {
-    let cpu_flags = cpu_throttle_flags(&session.samples)
-        .map(|(_, flags)| flags)
-        .unwrap_or_default();
-    session
-        .samples
-        .iter()
-        .enumerate()
-        .map(|(i, sample)| {
-            let gpu = sample.gpu.as_ref().is_some_and(|gpu| {
-                gpu.throttle
-                    .as_ref()
-                    .is_some_and(|reasons| !reasons.is_empty())
-            });
-            gpu || cpu_flags.get(i).copied().unwrap_or(false)
-        })
-        .collect()
-}
-
+/// Samples where something was holding performance back. One rule, in
+/// `slowdowns`, so the causes and the slowdown list can never disagree
+/// about which moments were slow.
 /// The busiest programs during the slow moments, loudest first, excluding
 /// the game itself: it is supposed to be busy.
 fn busiest_during(session: &Session, slow: &[bool], game: Option<&str>) -> Vec<(String, f32)> {
@@ -200,7 +182,7 @@ const UNKNOWN_PCT: f32 = 10.0;
 /// Reads the session for things that plausibly explain its slow moments.
 /// An empty list means nothing stood out, not that nothing happened.
 pub fn causes(session: &Session, summary: &Summary) -> Vec<Cause> {
-    let slow = slow_samples(session);
+    let slow = super::slowdowns::slow_flags(session);
     if !slow.iter().any(|&s| s) {
         return Vec::new();
     }

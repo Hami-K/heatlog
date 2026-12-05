@@ -1,6 +1,7 @@
 pub mod causes;
 pub mod charts;
 pub mod html;
+pub mod slowdowns;
 
 use std::collections::BTreeSet;
 
@@ -469,11 +470,11 @@ pub fn verdict(s: &Summary) -> (&'static str, String) {
     }
     match s.cooling {
         Cooling::AtLimit => lines.push(
-            "The fans were at full speed when that happened, so this is as much cooling as              the machine has."
+            "The fans were at full speed when that happened, so this is as much cooling as the machine has."
                 .to_string(),
         ),
         Cooling::FansHeldBack => lines.push(
-            "The fans still had room to spin faster, so a fan curve or power plan may be              holding them back - check the laptop maker's own utility."
+            "The fans still had room to spin faster, so a fan curve or power plan may be holding them back - check the laptop maker's own utility."
                 .to_string(),
         ),
         Cooling::Unknown => {}
@@ -593,8 +594,8 @@ pub fn print(s: &Summary) {
             }
             print_series("Memory used", &gpu.mem_used_mib, "MiB", 0);
             match &gpu.throttle {
-                None => println!("  Throttling   not reported by this GPU"),
-                Some(reasons) if reasons.is_empty() => println!("  Throttling   none"),
+                None => println!("  Throttling not reported by this GPU"),
+                Some(reasons) if reasons.is_empty() => println!("  Throttling none"),
                 Some(reasons) => {
                     println!("  Throttling");
                     for t in reasons {

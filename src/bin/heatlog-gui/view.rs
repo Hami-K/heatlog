@@ -7,7 +7,7 @@ use eframe::egui::{self, Color32, RichText};
 use egui_plot::{HLine, Line, Plot, PlotPoint, PlotPoints, Points, Polygon, Text};
 
 use heatlog::report::charts::{self};
-use heatlog::report::{self, fmt_time, Series, Summary};
+use heatlog::report::{self, fmt_time, slowdowns, Series, Summary};
 use heatlog::session::{self, Session};
 
 use crate::{card, ACCENT, AMBER, GREEN, RED};
@@ -47,6 +47,14 @@ pub struct Loaded {
     causes: Vec<report::causes::Cause>,
     charts: Vec<ChartView>,
     export_status: Option<String>,
+    /// Every stretch where the machine held performance back.
+    slowdowns: Vec<slowdowns::Slowdown>,
+    /// Which one the user has open, and the snapshot for it. Worked out
+    /// on the click rather than up front: most sessions are never
+    /// opened this far.
+    selected: Option<usize>,
+    moment: Option<slowdowns::Moment>,
+    details_open: bool,
 }
 
 pub fn load_session(path: &Path) -> anyhow::Result<Loaded> {
@@ -78,6 +86,7 @@ pub fn load_session(path: &Path) -> anyhow::Result<Loaded> {
         })
         .collect();
     let causes = report::causes::causes(&session, &summary);
+    let slowdowns = slowdowns::find(&session, &summary);
     Ok(Loaded {
         path: path.to_path_buf(),
         session,
@@ -87,6 +96,10 @@ pub fn load_session(path: &Path) -> anyhow::Result<Loaded> {
         causes,
         charts,
         export_status: None,
+        slowdowns,
+        selected: None,
+        moment: None,
+        details_open: false,
     })
 }
 
@@ -148,6 +161,8 @@ pub fn session_view(ui: &mut egui::Ui, loaded: &mut Loaded) -> bool {
         }
     }
 
+    slowdown_timeline(ui, loaded);
+
     {
         for chart in &loaded.charts {
             ui.add_space(8.0);
@@ -160,6 +175,214 @@ pub fn session_view(ui: &mut egui::Ui, loaded: &mut Loaded) -> bool {
         ui.add_space(10.0);
     }
     back
+}
+
+/// A strip of the whole session with every slowdown marked on it, and
+/// the one that is open spelled out underneath. Clicking a mark - or a
+/// row in the list - opens it.
+fn slowdown_timeline(ui: &mut egui::Ui, loaded: &mut Loaded) {
+    if loaded.slowdowns.is_empty() {
+        return;
+    }
+    let duration = loaded.summary.duration_secs.max(1) as f32;
+    ui.add_space(10.0);
+    ui.label(
+        RichText::new(format!("Slowdowns ({})", loaded.slowdowns.len()))
+            .strong()
+            .size(15.0),
+    );
+    ui.label(
+        RichText::new("Each stretch where the machine held performance back. Pick one to see what was happening.")
+            .weak()
+            .small(),
+    );
+    ui.add_space(4.0);
+
+    // The strip itself: the session from left to right, slowdowns on it.
+    let height = 26.0;
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), height),
+        egui::Sense::click(),
+    );
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 4.0, ui.visuals().extreme_bg_color);
+    let mut clicked_on_strip = None;
+    for (i, slow) in loaded.slowdowns.iter().enumerate() {
+        let x0 = rect.left() + rect.width() * (slow.start_secs as f32 / duration);
+        let x1 = rect.left() + rect.width() * (slow.end_secs as f32 / duration);
+        // A one-sample slowdown would be invisible at this width.
+        let mark = egui::Rect::from_min_max(
+            egui::pos2(x0, rect.top() + 3.0),
+            egui::pos2(x1.max(x0 + 3.0), rect.bottom() - 3.0),
+        );
+        let open = loaded.selected == Some(i);
+        let color = match slow.source {
+            slowdowns::Source::Gpu => RED,
+            slowdowns::Source::CpuEstimated => AMBER,
+        };
+        painter.rect_filled(
+            mark,
+            2.0,
+            color.gamma_multiply(if open { 1.0 } else { 0.55 }),
+        );
+        if response.clicked() {
+            if let Some(pos) = response.interact_pointer_pos() {
+                if mark.expand2(egui::vec2(4.0, 0.0)).contains(pos) {
+                    clicked_on_strip = Some(i);
+                }
+            }
+        }
+    }
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("0:00").weak().small());
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(
+                RichText::new(fmt_time(loaded.summary.duration_secs))
+                    .weak()
+                    .small(),
+            );
+        });
+    });
+
+    let mut picked = clicked_on_strip;
+    ui.add_space(2.0);
+    for (i, slow) in loaded.slowdowns.iter().enumerate() {
+        let open = loaded.selected == Some(i);
+        let label = format!("{}   {}", slow.when(), slow.first_reason);
+        if ui.selectable_label(open, label).clicked() {
+            picked = Some(if open { usize::MAX } else { i });
+        }
+    }
+    if let Some(i) = picked {
+        // Clicking the open one closes it again.
+        if i == usize::MAX || loaded.selected == Some(i) {
+            loaded.selected = None;
+            loaded.moment = None;
+        } else {
+            loaded.selected = Some(i);
+            loaded.moment = slowdowns::moment(
+                &loaded.session,
+                loaded.slowdowns[i].worst_at_secs,
+                slowdowns::LOOKBACK_SECS,
+            );
+        }
+    }
+
+    if let Some(i) = loaded.selected {
+        let slow = loaded.slowdowns[i].clone();
+        ui.add_space(6.0);
+        card(ui, |ui| {
+            ui.label(
+                RichText::new(format!("At {}", fmt_time(slow.worst_at_secs)))
+                    .strong()
+                    .size(14.0),
+            );
+            match &loaded.moment {
+                Some(moment) => moment_ui(ui, moment),
+                None => {
+                    ui.label(RichText::new("No reading at that moment.").weak());
+                }
+            }
+            ui.add_space(6.0);
+            let mut open = loaded.details_open;
+            egui::CollapsingHeader::new("Technical breakdown")
+                .open(Some(open))
+                .show_unindented(ui, |ui| technical_breakdown(ui, &slow));
+            if ui
+                .add(
+                    egui::Button::new(RichText::new(match open {
+                        true => "Hide technical breakdown",
+                        false => "Show technical breakdown",
+                    }))
+                    .small(),
+                )
+                .clicked()
+            {
+                open = !open;
+            }
+            loaded.details_open = open;
+        });
+    }
+}
+
+/// The moment itself, each reading beside what it was half a minute
+/// earlier, so a change is visible rather than inferred.
+fn moment_ui(ui: &mut egui::Ui, moment: &slowdowns::Moment) {
+    egui::Grid::new("moment")
+        .striped(true)
+        .num_columns(3)
+        .show(ui, |ui| {
+            ui.label(RichText::new("").small());
+            ui.label(
+                RichText::new(format!("before, at {}", fmt_time(moment.before_secs)))
+                    .weak()
+                    .small(),
+            );
+            ui.label(
+                RichText::new(format!("at {}", fmt_time(moment.at_secs)))
+                    .weak()
+                    .small(),
+            );
+            ui.end_row();
+            for row in &moment.rows {
+                ui.label(row.label);
+                ui.label(RichText::new(&row.before).weak());
+                ui.label(RichText::new(&row.now).strong());
+                ui.end_row();
+            }
+        });
+    if !moment.apps.is_empty() {
+        ui.add_space(6.0);
+        ui.label(RichText::new("Busiest programs").weak().small());
+        egui::Grid::new("moment-apps")
+            .striped(true)
+            .num_columns(3)
+            .show(ui, |ui| {
+                for app in &moment.apps {
+                    ui.label(&app.name);
+                    ui.label(RichText::new(format!("{:.0}%", app.before_pct)).weak());
+                    ui.label(RichText::new(format!("{:.0}%", app.now_pct)).strong());
+                    ui.end_row();
+                }
+            });
+    }
+}
+
+/// The numbers behind one slowdown, for anyone who wants them.
+fn technical_breakdown(ui: &mut egui::Ui, slow: &slowdowns::Slowdown) {
+    egui::Grid::new("slowdown-tech")
+        .striped(true)
+        .num_columns(2)
+        .show(ui, |ui| {
+            ui.label("First reason");
+            ui.label(&slow.first_reason);
+            ui.end_row();
+            ui.label("Reported by");
+            ui.label(match slow.source {
+                slowdowns::Source::Gpu => "the graphics driver",
+                slowdowns::Source::CpuEstimated => "heatlog's estimate from the CPU clocks",
+            });
+            ui.end_row();
+            ui.label("Lasted");
+            ui.label(fmt_time(slow.seconds));
+            ui.end_row();
+            if let Some(drop) = slow.clock_drop_pct {
+                ui.label("Clock drop");
+                ui.label(format!("{drop:.0}% below the session's best"));
+                ui.end_row();
+            }
+            if let Some(ramp) = slow.temp_ramp_c_per_min {
+                ui.label("Temperature ramp");
+                ui.label(format!("{ramp:+.0} °C per minute going in"));
+                ui.end_row();
+            }
+            ui.label("Power limit hit");
+            ui.label(match slow.power_limited {
+                true => "yes",
+                false => "not reported",
+            });
+            ui.end_row();
+        });
 }
 
 fn plot_chart(ui: &mut egui::Ui, chart: &ChartView, duration: f64) {
