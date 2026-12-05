@@ -36,6 +36,10 @@ pub struct Info {
     pub gpu2: Option<GpuInfo>,
     pub ram_total_mib: u64,
     pub cpu_temp_source: Option<&'static str>,
+    /// Where this CPU starts slowing itself down, when the source knows.
+    pub cpu_throttle_c: Option<u32>,
+    /// Which app fan speeds come from, when not the temperature source.
+    pub fan_source: Option<&'static str>,
     pub games: Vec<String>,
     pub interval_secs: u64,
     pub avail: Availability,
@@ -114,6 +118,8 @@ fn run(ctx: egui::Context, cmds: Receiver<Cmd>, events: Sender<Event>) {
             gpu2: sensors.gpu2_info().cloned(),
             ram_total_mib: sensors.ram_total_mib(),
             cpu_temp_source: sensors.cpu_temp_source(),
+            cpu_throttle_c: sensors.cpu_throttle_c(),
+            fan_source: sensors.fan_source(),
             games: cfg.games.clone(),
             interval_secs: cfg.interval_secs.max(1),
             avail: cpu_temp::availability(cfg),

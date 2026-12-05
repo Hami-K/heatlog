@@ -10,7 +10,7 @@ use std::sync::Arc;
 use eframe::egui::{self, Color32, RichText};
 use heatlog::update::{self, Available, Progress};
 
-use crate::{ACCENT, GREEN, RED};
+use crate::theme::{font, pal};
 
 const RELEASES_PAGE: &str = "https://github.com/Hami-K/heatlog/releases";
 
@@ -105,8 +105,7 @@ pub fn dialog(ctx: &egui::Context, install: &mut Install) -> Action {
                 Phase::Downloading { got, total } => {
                     ui.label(
                         RichText::new(format!("Downloading heatlog {}", install.version))
-                            .strong()
-                            .size(16.0),
+                            .font(font::heading(18.0)),
                     );
                     ui.add_space(8.0);
                     let frac = if *total > 0 {
@@ -116,7 +115,7 @@ pub fn dialog(ctx: &egui::Context, install: &mut Install) -> Action {
                     };
                     ui.add(
                         egui::ProgressBar::new(frac)
-                            .fill(ACCENT)
+                            .fill(pal(ui).accent)
                             .desired_height(10.0),
                     );
                     ui.add_space(6.0);
@@ -136,13 +135,12 @@ pub fn dialog(ctx: &egui::Context, install: &mut Install) -> Action {
                 Phase::Installing => {
                     ui.label(
                         RichText::new(format!("Installing heatlog {}", install.version))
-                            .strong()
-                            .size(16.0),
+                            .font(font::heading(18.0)),
                     );
                     ui.add_space(8.0);
                     ui.add(
                         egui::ProgressBar::new(1.0)
-                            .fill(ACCENT)
+                            .fill(pal(ui).accent)
                             .desired_height(10.0),
                     );
                     ui.add_space(6.0);
@@ -151,9 +149,8 @@ pub fn dialog(ctx: &egui::Context, install: &mut Install) -> Action {
                 Phase::Installed => {
                     ui.label(
                         RichText::new("Update installed")
-                            .color(GREEN)
-                            .strong()
-                            .size(16.0),
+                            .color(pal(ui).green)
+                            .font(font::heading(18.0)),
                     );
                     ui.add_space(6.0);
                     ui.label(format!(
@@ -178,7 +175,7 @@ pub fn dialog(ctx: &egui::Context, install: &mut Install) -> Action {
                         } else {
                             "Update failed"
                         })
-                        .color(if cancelled { ACCENT } else { RED })
+                        .color(pal(ui).accent)
                         .strong()
                         .size(16.0),
                     );
@@ -469,7 +466,11 @@ pub fn whats_new_dialog(ctx: &egui::Context, whats_new: &WhatsNew) -> bool {
                         );
                     }
                     for (tag, body) in &whats_new.notes {
-                        ui.label(RichText::new(tag).strong().size(18.0).color(ACCENT));
+                        ui.label(
+                            RichText::new(tag)
+                                .font(font::heading(19.0))
+                                .color(pal(ui).accent),
+                        );
                         ui.add_space(4.0);
                         if body.is_empty() {
                             ui.label("No notes were written for this release.");

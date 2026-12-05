@@ -3,58 +3,30 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod chart;
+mod kit;
+mod names;
+mod overview;
 mod pages;
+mod recordings;
+mod theme;
 mod updater;
 mod view;
 mod worker;
 
 use std::collections::VecDeque;
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, RichText};
+use egui_phosphor::regular as icons;
 
 use heatlog::report::fmt_time;
 use heatlog::session::Sample;
 
-/// Rust-family copper red: the app's primary accent.
-pub const ACCENT: Color32 = Color32::from_rgb(206, 66, 43);
-pub const RED: Color32 = Color32::from_rgb(220, 38, 38);
-pub const AMBER: Color32 = Color32::from_rgb(217, 119, 6);
-pub const GREEN: Color32 = Color32::from_rgb(22, 163, 74);
-const COOL_BLUE: Color32 = Color32::from_rgb(59, 130, 246);
 /// 61 points at one per second = a 60-second window.
 pub const HISTORY: usize = 61;
-
-fn lerp(a: Color32, b: Color32, t: f32) -> Color32 {
-    let t = t.clamp(0.0, 1.0);
-    let channel = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t) as u8;
-    Color32::from_rgb(
-        channel(a.r(), b.r()),
-        channel(a.g(), b.g()),
-        channel(a.b(), b.b()),
-    )
-}
-
-/// Usage gauges stay inside the brand accents: amber when quiet, rust when
-/// pegged. (The heat scale with its cool blue is for temperatures only.)
-pub fn usage_color(frac: f32) -> Color32 {
-    lerp(AMBER, ACCENT, frac)
-}
-
-/// The heat scale: cool blue -> warm amber -> rust red.
-pub fn heat_color(frac: f32) -> Color32 {
-    if frac < 0.5 {
-        lerp(COOL_BLUE, AMBER, frac * 2.0)
-    } else {
-        lerp(AMBER, ACCENT, (frac - 0.5) * 2.0)
-    }
-}
-
-/// Where a temperature sits on the heat scale.
-pub fn temp_frac(celsius: f64) -> f32 {
-    ((celsius - 30.0) / 65.0) as f32
-}
 
 /// Frames per second the window will not exceed. A monitor's numbers
 /// change once a second; 60 is for the pointer readouts feeling smooth,
@@ -68,8 +40,9 @@ fn main() -> Result<(), eframe::Error> {
     set_app_user_model_id();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1060.0, 740.0])
-            .with_min_inner_size([760.0, 520.0])
+            .with_inner_size([1280.0, 800.0])
+            // Below this the sidebar and one column of cards stop fitting.
+            .with_min_inner_size([880.0, 600.0])
             .with_icon(app_icon()),
         // A dashboard redraws a few times a second, so waiting for the
         // display's refresh buys nothing and some drivers burn CPU doing
@@ -97,55 +70,14 @@ fn set_app_user_model_id() {
     }
 }
 
-/// A simple original flame, drawn in code: an outer rust teardrop with an
-/// amber core. No external image asset needed.
+/// The sidebar's flame (Phosphor's "fire" in the accent colour), the
+/// same picture as installer/heatlog.ico.
 fn app_icon() -> egui::IconData {
-    const SIZE: usize = 48;
-    let in_triangle = |px: f32, py: f32, a: (f32, f32), b: (f32, f32), c: (f32, f32)| {
-        let sign = |p: (f32, f32), q: (f32, f32), r: (f32, f32)| {
-            (p.0 - r.0) * (q.1 - r.1) - (q.0 - r.0) * (p.1 - r.1)
-        };
-        let (d1, d2, d3) = (
-            sign((px, py), a, b),
-            sign((px, py), b, c),
-            sign((px, py), c, a),
-        );
-        !((d1 < 0.0 || d2 < 0.0 || d3 < 0.0) && (d1 > 0.0 || d2 > 0.0 || d3 > 0.0))
-    };
-    let in_circle =
-        |px: f32, py: f32, cx: f32, cy: f32, r: f32| (px - cx).powi(2) + (py - cy).powi(2) <= r * r;
-    let mut rgba = vec![0u8; SIZE * SIZE * 4];
-    for y in 0..SIZE {
-        for x in 0..SIZE {
-            let (fx, fy) = (x as f32 / SIZE as f32, y as f32 / SIZE as f32);
-            let outer = in_circle(fx, fy, 0.5, 0.62, 0.28)
-                || in_triangle(fx, fy, (0.5, 0.08), (0.28, 0.56), (0.72, 0.56));
-            let inner = in_circle(fx, fy, 0.5, 0.68, 0.15)
-                || in_triangle(fx, fy, (0.5, 0.36), (0.38, 0.66), (0.62, 0.66));
-            let color = if inner {
-                Some(AMBER)
-            } else if outer {
-                Some(ACCENT)
-            } else {
-                None
-            };
-            if let Some(c) = color {
-                let i = (y * SIZE + x) * 4;
-                rgba[i] = c.r();
-                rgba[i + 1] = c.g();
-                rgba[i + 2] = c.b();
-                rgba[i + 3] = 255;
-            }
-        }
-    }
-    egui::IconData {
-        rgba,
-        width: SIZE as u32,
-        height: SIZE as u32,
-    }
+    eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/icon.png"))
+        .unwrap_or_default()
 }
 
-#[derive(PartialEq, Clone, Copy)]
+#[derive(PartialEq, Clone, Copy, Debug)]
 pub enum Page {
     Overview,
     Cpu,
@@ -157,6 +89,13 @@ pub enum Page {
     TempSetup,
 }
 
+/// Where a click on a page asks to go.
+pub enum Nav {
+    Page(Page),
+    /// A recording's report.
+    Open(PathBuf),
+}
+
 #[derive(Default)]
 pub struct History {
     pub cpu_pct: VecDeque<f64>,
@@ -165,7 +104,10 @@ pub struct History {
     pub gpu_temp_c: VecDeque<f64>,
     pub gpu_util_pct: VecDeque<f64>,
     pub gpu_power_w: VecDeque<f64>,
+    pub gpu_ghz: VecDeque<f64>,
+    pub gpu2_util_pct: VecDeque<f64>,
     pub ram_gb: VecDeque<f64>,
+    pub fan_rpm: VecDeque<f64>,
 }
 
 fn push(series: &mut VecDeque<f64>, value: f64) {
@@ -257,7 +199,7 @@ pub struct App {
     pub error: Option<String>,
     /// Something the user may want to act on, but not a failure.
     pub hint: Option<String>,
-    pub recordings: pages::Recordings,
+    pub recordings: recordings::Recordings,
     pub view: Option<Box<view::Loaded>>,
     pub settings: SettingsDraft,
     pub confirm_delete: Option<std::path::PathBuf>,
@@ -285,16 +227,19 @@ pub struct App {
     last_probe: Instant,
     pub install_error: Option<String>,
     install_rx: Option<Receiver<Result<(), String>>>,
+    pub theme: theme::Choice,
+    /// The Recordings page's search box and filter chip.
+    pub list_query: String,
+    pub list_filter: recordings::Filter,
+    /// Whether the update check has answered, for "up to date".
+    update_checked: bool,
 }
 
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let mut fonts = egui::FontDefinitions::default();
-        egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
-        cc.egui_ctx.set_fonts(fonts);
-        apply_style(&cc.egui_ctx);
-
         let cfg = heatlog::config::load_or_create().unwrap_or_default();
+        let theme = theme::Choice::parse(&cfg.theme);
+        theme::install(&cc.egui_ctx, theme);
         // "What's new" is owed exactly once, after an update has actually
         // been installed: a version change against what last ran. Written
         // down before the dialog is shown, so it cannot show twice.
@@ -333,6 +278,10 @@ impl App {
             last_probe: Instant::now(),
             install_error: None,
             install_rx: None,
+            theme,
+            list_query: String::new(),
+            list_filter: recordings::Filter::default(),
+            update_checked: false,
             status: (pruned > 0).then(|| Status::new(format!("Deleted {pruned} old recording(s)"))),
             info: None,
             latest: None,
@@ -345,7 +294,7 @@ impl App {
             auto: false,
             error: None,
             hint: None,
-            recordings: pages::Recordings::load(&cc.egui_ctx),
+            recordings: recordings::Recordings::load(&cc.egui_ctx),
             view: None,
         }
     }
@@ -413,13 +362,6 @@ impl App {
         let _ = self.cmds.send(cmd);
     }
 
-    pub fn recordings_bytes(&self) -> u64 {
-        heatlog::config::load_or_create()
-            .and_then(|cfg| cfg.sessions_dir())
-            .map(|dir| heatlog::session::total_bytes(&dir))
-            .unwrap_or(0)
-    }
-
     pub fn save_settings(&mut self) {
         let mut cfg = heatlog::config::load_or_create().unwrap_or_default();
         cfg.games = self
@@ -481,7 +423,7 @@ impl App {
         match heatlog::session::delete(path) {
             Ok(()) => {
                 self.set_status("Recording deleted");
-                self.recordings = pages::Recordings::load(ctx);
+                self.recordings = recordings::Recordings::load(ctx);
             }
             Err(e) => self.error = Some(format!("could not delete: {e:#}")),
         }
@@ -503,7 +445,7 @@ impl App {
             }
         }
         self.set_status(&format!("Deleted {total} recording(s)"));
-        self.recordings = pages::Recordings::load(ctx);
+        self.recordings = recordings::Recordings::load(ctx);
     }
 
     fn drain_events(&mut self, ctx: &egui::Context) {
@@ -536,6 +478,15 @@ impl App {
                         if let Some(power) = gpu.power_w {
                             push(&mut self.hist.gpu_power_w, power);
                         }
+                        if let Some(mhz) = gpu.core_mhz {
+                            push(&mut self.hist.gpu_ghz, f64::from(mhz) / 1000.0);
+                        }
+                    }
+                    if let Some(gpu) = &sample.gpu2 {
+                        push(&mut self.hist.gpu2_util_pct, f64::from(gpu.util_pct));
+                    }
+                    if let Some(rpm) = sample.fastest_fan() {
+                        push(&mut self.hist.fan_rpm, f64::from(rpm));
                     }
                     push(&mut self.hist.ram_gb, sample.ram_used_mib as f64 / 1024.0);
                     if let Some(rec) = &mut self.recording {
@@ -559,7 +510,7 @@ impl App {
                         "Saved {samples} samples to {}",
                         path.file_name().unwrap_or_default().to_string_lossy()
                     ));
-                    self.recordings = pages::Recordings::load(ctx);
+                    self.recordings = recordings::Recordings::load(ctx);
                 }
                 worker::Event::RecordingDiscarded => {
                     self.recording = None;
@@ -607,6 +558,7 @@ impl eframe::App for App {
         self.recordings.drain();
         if let Ok(found) = self.update_rx.try_recv() {
             self.update = found;
+            self.update_checked = true;
         }
         if let Some(rx) = &self.notes_rx {
             if let Ok(notes) = rx.try_recv() {
@@ -683,122 +635,187 @@ impl eframe::App for App {
             ctx.request_repaint_after(Duration::from_millis(500));
         }
         if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::R)) {
-            let _ = self.cmds.send(if self.recording.is_some() {
-                worker::Cmd::Stop
-            } else {
-                worker::Cmd::Record
-            });
+            self.toggle_recording();
         }
 
-        self.top_bar(ctx);
         self.sidebar(ctx);
         self.dialogs(ctx);
+        let p = theme::pal_ctx(ctx);
         egui::CentralPanel::default()
-            .frame(egui::Frame::central_panel(&ctx.style()).inner_margin(egui::Margin::same(16.0)))
+            .frame(egui::Frame::none().fill(p.bg).inner_margin(egui::Margin {
+                left: 32.0,
+                right: 32.0,
+                top: 28.0,
+                bottom: 0.0,
+            }))
             .show(ctx, |ui| {
-                if let Some(available) = self.update.clone().filter(|_| self.install.is_none()) {
-                    card(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(format!(
-                                    "Update available: {}{}",
-                                    available.version,
-                                    if available.prerelease {
-                                        " (pre-release)"
-                                    } else {
-                                        ""
-                                    }
-                                ))
-                                .strong(),
-                            );
-                            // Never mid-recording: the installer replaces
-                            // the running files.
-                            let recording = self.recording.is_some();
-                            ui.add_enabled_ui(!recording, |ui| {
-                                if ui
-                                    .button("Update now")
-                                    .on_disabled_hover_text("Stop recording first")
-                                    .clicked()
-                                {
-                                    self.start_update(ctx, &available);
-                                }
-                            });
-                            if ui.button("Later").clicked() {
-                                self.update = None;
-                            }
-                        });
-                    });
-                    ui.add_space(6.0);
-                }
-                if let Some(hint) = &self.hint {
-                    let hint = hint.clone();
-                    ui.horizontal(|ui| {
-                        ui.colored_label(AMBER, &hint);
-                        if ui.small_button("dismiss").clicked() {
-                            self.hint = None;
-                        }
-                    });
-                    ui.add_space(6.0);
-                }
-                if let Some(error) = &self.error {
-                    let error = error.clone();
-                    ui.horizontal(|ui| {
-                        ui.colored_label(RED, &error);
-                        if ui.small_button("dismiss").clicked() {
-                            self.error = None;
-                        }
-                    });
-                    ui.add_space(6.0);
-                }
+                self.banners(ui, ctx);
                 // One scroll for whatever page is showing: without it a
                 // page taller than the window hides its own buttons.
+                // Each page keeps its own scroll position; one shared
+                // offset opened every page part-way down.
+                let scroll_id = match &self.view {
+                    Some(_) => "report".to_string(),
+                    None => format!("page-{:?}", self.page),
+                };
                 egui::ScrollArea::vertical()
+                    .id_salt(scroll_id)
                     .auto_shrink(false)
                     .show(ui, |ui| {
-                        if self.view.is_some() {
-                            let mut back = false;
-                            if let Some(loaded) = &mut self.view {
-                                back = view::session_view(ui, loaded);
-                            }
-                            if back {
-                                self.view = None;
-                            }
-                            return;
-                        }
-                        match self.page {
-                            Page::Overview => {
-                                if let Some(page) = pages::overview(ui, self) {
-                                    self.page = page;
-                                }
-                            }
-                            Page::TempSetup => {
-                                if let Some(page) = pages::temp_setup(ui, self) {
-                                    self.page = page;
-                                }
-                            }
-                            Page::Cpu => pages::cpu(ui, self),
-                            Page::Gpu => pages::gpu(ui, self),
-                            Page::Memory => pages::memory(ui, self),
-                            Page::Recordings => {
-                                if let Some(open) = pages::recordings(ui, self) {
-                                    match view::load_session(&open) {
-                                        Ok(loaded) => self.view = Some(Box::new(loaded)),
-                                        Err(e) => self.error = Some(format!("{e:#}")),
-                                    }
-                                }
-                            }
-                            Page::Settings => {
-                                if let Some(page) = pages::settings(ui, self) {
-                                    self.page = page;
-                                }
-                            }
-                        }
+                        // Room for the scrollbar, so it never sits on a card.
+                        ui.set_max_width(ui.available_width() - 12.0);
+                        self.page_body(ui);
+                        ui.add_space(28.0);
                     });
             });
     }
 }
 
 impl App {
+    /// Whether heatlog is part-way through replacing its own files.
+    pub fn install_busy(&self) -> bool {
+        self.install.as_ref().is_some_and(|i| i.busy())
+    }
+
+    pub fn toggle_recording(&mut self) {
+        if self.recording.is_some() {
+            self.send(worker::Cmd::Stop);
+        } else if !self.install_busy() {
+            // Not while heatlog is replacing its own files.
+            self.send(worker::Cmd::Record);
+        }
+    }
+
+    /// Switches theme now and keeps the choice for next time.
+    pub fn set_theme(&mut self, ctx: &egui::Context, choice: theme::Choice) {
+        self.theme = choice;
+        choice.apply(ctx);
+        let mut cfg = heatlog::config::load_or_create().unwrap_or_default();
+        cfg.theme = choice.as_str().to_string();
+        if let Err(e) = heatlog::config::save(&cfg) {
+            self.error = Some(format!("could not save the theme: {e:#}"));
+        }
+    }
+
+    fn page_body(&mut self, ui: &mut egui::Ui) {
+        if let Some(loaded) = &mut self.view {
+            match view::session_view(ui, loaded) {
+                view::Action::None => {}
+                view::Action::Back => self.view = None,
+                view::Action::Delete(path) => {
+                    self.view = None;
+                    self.delete_recording(&path, ui.ctx());
+                }
+            }
+            return;
+        }
+        let nav = match self.page {
+            Page::Overview => overview::overview(ui, self),
+            Page::TempSetup => pages::temp_setup(ui, self),
+            Page::Cpu => {
+                pages::cpu(ui, self);
+                None
+            }
+            Page::Gpu => {
+                pages::gpu(ui, self);
+                None
+            }
+            Page::Memory => {
+                pages::memory(ui, self);
+                None
+            }
+            Page::Recordings => {
+                recordings::recordings(ui, self);
+                None
+            }
+            Page::Settings => pages::settings(ui, self),
+        };
+        if let Some(nav) = nav {
+            self.go(nav);
+        }
+    }
+
+    /// Opens a page, or a recording's report.
+    pub fn go(&mut self, nav: Nav) {
+        match nav {
+            Nav::Page(page) => {
+                self.page = page;
+                self.view = None;
+            }
+            Nav::Open(path) => match view::load_session(&path) {
+                Ok(loaded) => self.view = Some(Box::new(loaded)),
+                Err(e) => self.error = Some(format!("{e:#}")),
+            },
+        }
+    }
+
+    /// The update offer, hints and errors, above whichever page shows.
+    fn banners(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let p = theme::pal(ui);
+        if let Some(available) = self.update.clone().filter(|_| self.install.is_none()) {
+            kit::card(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!(
+                            "Update available: {}{}",
+                            available.version,
+                            if available.prerelease {
+                                " (pre-release)"
+                            } else {
+                                ""
+                            }
+                        ))
+                        .font(theme::font::semibold(14.0)),
+                    );
+                    // Never mid-recording: the update replaces the
+                    // running files.
+                    let recording = self.recording.is_some();
+                    ui.add_enabled_ui(!recording, |ui| {
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("Update now").color(Color32::WHITE),
+                                )
+                                .fill(p.record),
+                            )
+                            .on_disabled_hover_text("Stop recording first")
+                            .clicked()
+                        {
+                            self.start_update(ctx, &available);
+                        }
+                    });
+                    if kit::outline_button(ui, "Later").clicked() {
+                        self.update = None;
+                    }
+                });
+            });
+            ui.add_space(theme::GAP);
+        }
+        for (text, color, is_error) in [
+            (self.hint.clone(), p.amber, false),
+            (self.error.clone(), p.accent, true),
+        ] {
+            let Some(text) = text else { continue };
+            let mut dismiss = false;
+            kit::card(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(icons::WARNING_CIRCLE).color(color).size(18.0));
+                    ui.add(egui::Label::new(RichText::new(&text).color(color)).wrap());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        dismiss = kit::outline_button(ui, "Dismiss").clicked();
+                    });
+                });
+            });
+            if dismiss {
+                match is_error {
+                    true => self.error = None,
+                    false => self.hint = None,
+                }
+            }
+            ui.add_space(theme::GAP);
+        }
+    }
+
     /// The update and "what's new" dialogs, drawn over the app.
     fn dialogs(&mut self, ctx: &egui::Context) {
         if let Some(install) = &mut self.install {
@@ -827,179 +844,194 @@ impl App {
         }
     }
 
-    fn top_bar(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::top("top")
+    fn sidebar(&mut self, ctx: &egui::Context) {
+        let p = theme::pal_ctx(ctx);
+        egui::SidePanel::left("nav")
+            .exact_width(SIDEBAR_WIDTH)
+            .resizable(false)
             .frame(
-                egui::Frame::side_top_panel(&ctx.style())
-                    .inner_margin(egui::Margin::symmetric(16.0, 10.0)),
+                egui::Frame::none()
+                    .fill(p.sidebar)
+                    .stroke(egui::Stroke::new(1.0_f32, p.border))
+                    .inner_margin(egui::Margin::symmetric(14.0, 22.0)),
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    use egui_phosphor::regular as icons;
-                    match &self.recording {
-                        None => {
-                            let button = egui::Button::new(
-                                RichText::new(format!("{}  Start recording", icons::RECORD))
-                                    .size(15.0)
-                                    .color(Color32::WHITE),
-                            )
-                            .fill(RED)
-                            .min_size(egui::vec2(180.0, 34.0));
-                            // Not while heatlog is replacing its own files.
-                            let updating = self.install.as_ref().is_some_and(|i| i.busy());
-                            if ui
-                                .add_enabled(!updating, button)
-                                .on_disabled_hover_text("Finishing the update first")
-                                .clicked()
-                            {
-                                let _ = self.cmds.send(worker::Cmd::Record);
-                            }
-                        }
-                        Some(rec) => {
-                            let pulse = ((ui.input(|i| i.time) * 3.5).sin() * 0.5 + 0.5) as f32;
-                            let label = format!(
-                                "{}  Stop recording   {}",
-                                icons::STOP,
-                                fmt_time(rec.started.elapsed().as_secs())
-                            );
-                            let button = egui::Button::new(
-                                RichText::new(label).size(15.0).color(Color32::WHITE),
-                            )
-                            .fill(RED)
-                            .min_size(egui::vec2(220.0, 34.0));
-                            if ui.add(button).clicked() {
-                                let _ = self.cmds.send(worker::Cmd::Stop);
-                            }
-                            ui.label(
-                                RichText::new("\u{25CF}")
-                                    .size(16.0)
-                                    .color(RED.gamma_multiply(0.45 + 0.55 * pulse)),
-                            );
-                            if let Some(game) = &rec.game {
-                                ui.label(RichText::new(format!("recording {game}")).weak());
-                            }
-                        }
-                    }
-
-                    let games = self
-                        .info
-                        .as_ref()
-                        .map(|i| i.games.clone())
-                        .unwrap_or_default();
-                    ui.add_space(12.0);
-                    ui.add_enabled_ui(!games.is_empty(), |ui| {
-                        if ui
-                            .checkbox(&mut self.auto, "Auto-record")
-                            .on_hover_text(if games.is_empty() {
-                                "Add game process names in Settings first".to_string()
-                            } else {
-                                format!("Starts when one of these launches: {}", games.join(", "))
-                            })
-                            .changed()
-                        {
-                            let _ = self.cmds.send(worker::Cmd::SetAuto(self.auto));
-                        }
-                    });
-                    if self.auto && self.recording.is_none() {
-                        ui.label(
-                            RichText::new(format!("Watching for: {}", games.join(", "))).weak(),
-                        );
-                    }
-
-                    if let Some(status) = self.status_text() {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(RichText::new(status).weak());
-                        });
-                    }
+                    ui.add_space(8.0);
+                    ui.label(RichText::new(icons::FIRE).size(26.0).color(p.accent));
+                    ui.label(
+                        RichText::new("heatlog")
+                            .font(theme::font::heading(24.0))
+                            .color(p.text),
+                    );
                 });
-            });
-    }
-
-    fn sidebar(&mut self, ctx: &egui::Context) {
-        egui::SidePanel::left("nav")
-            .exact_width(200.0)
-            .resizable(false)
-            .show(ctx, |ui| {
-                ui.add_space(8.0);
-                let cpu_sub = self.latest.as_ref().map(|s| {
-                    format!(
-                        "{:.0}%  ·  {:.2} GHz",
-                        s.cpu.usage_pct,
-                        s.cpu.per_core_mhz.iter().copied().max().unwrap_or(0) as f64 / 1000.0
-                    )
-                });
-                let gpu_sub = match self.latest.as_ref().and_then(|s| s.gpu.as_ref()) {
-                    Some(gpu) => Some(match gpu.temp_c {
-                        Some(temp) => format!("{temp} °C  ·  {}%", gpu.util_pct),
-                        None => format!("{}% used", gpu.util_pct),
-                    }),
-                    None => Some("not detected".to_string()),
-                };
-                let ram_total = self.info.as_ref().map(|i| i.ram_total_mib).unwrap_or(0);
-                let mem_sub = self.latest.as_ref().map(|s| {
-                    let used = s.ram_used_mib as f64 / 1024.0;
-                    let total = ram_total as f64 / 1024.0;
-                    if total > 0.0 {
-                        format!("{used:.1}/{total:.1} GB ({:.0}%)", 100.0 * used / total)
-                    } else {
-                        format!("{used:.1} GB")
+                ui.add_space(22.0);
+                let mut clicked = None;
+                for item in self.nav_items() {
+                    let selected = self.view.is_none() && self.page == item.page
+                        || (self.view.is_some() && item.page == Page::Recordings);
+                    if nav_item(ui, selected, &item) {
+                        clicked = Some(item.page);
                     }
-                });
-
-                use egui_phosphor::regular as icons;
-                // A GPU with no temperature still has a usage line to show.
-                let gpu_graph = if self.hist.gpu_temp_c.is_empty() {
-                    (!self.hist.gpu_util_pct.is_empty()).then_some(&self.hist.gpu_util_pct)
-                } else {
-                    Some(&self.hist.gpu_temp_c)
-                };
-                let items = [
-                    NavItem::plain(Page::Overview, icons::GAUGE, "Overview"),
-                    NavItem {
-                        page: Page::Cpu,
-                        icon: icons::CPU,
-                        title: "CPU",
-                        sub: cpu_sub,
-                        graph: Some(&self.hist.cpu_pct),
-                        y_max: Some(100.0),
-                    },
-                    NavItem {
-                        page: Page::Gpu,
-                        icon: icons::GRAPHICS_CARD,
-                        title: "GPU",
-                        sub: gpu_sub,
-                        graph: gpu_graph,
-                        y_max: Some(100.0),
-                    },
-                    NavItem {
-                        page: Page::Memory,
-                        icon: icons::MEMORY,
-                        title: "Memory",
-                        sub: mem_sub,
-                        graph: Some(&self.hist.ram_gb),
-                        y_max: Some((ram_total as f64 / 1024.0).max(1.0)),
-                    },
-                    NavItem::plain(Page::Recordings, icons::FILM_STRIP, "Recordings"),
-                    NavItem::plain(Page::Settings, icons::GEAR, "Settings"),
-                ];
-                for item in items {
-                    if nav_item(ui, self.page == item.page, &item) {
-                        self.page = item.page;
-                        self.view = None;
+                    ui.add_space(4.0);
+                }
+                if let Some(page) = clicked {
+                    self.go(Nav::Page(page));
+                }
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                    let version = heatlog::update::current_version();
+                    let state = match (&self.update, self.update_checked) {
+                        (Some(_), _) => " · update available",
+                        (None, true) => " · up to date",
+                        (None, false) => "",
+                    };
+                    ui.label(
+                        RichText::new(format!("v{version}{state}"))
+                            .font(theme::font::body(13.0))
+                            .color(p.muted),
+                    );
+                    ui.add_space(6.0);
+                    if let Some(choice) =
+                        kit::segmented(ui, &theme::Choice::ALL, self.theme, ui.available_width())
+                    {
+                        self.set_theme(ctx, choice);
                     }
                     ui.add_space(2.0);
-                }
+                    kit::eyebrow(ui, "Theme");
+                    ui.add_space(12.0);
+                    if let Some(status) = self.status_text() {
+                        let status = status.to_string();
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(status)
+                                    .font(theme::font::body(13.0))
+                                    .color(p.muted),
+                            )
+                            .wrap(),
+                        );
+                        ui.add_space(8.0);
+                    }
+                    if self.recording.is_some() {
+                        self.recording_card(ui);
+                    }
+                });
             });
     }
+
+    /// Shown in the sidebar while recording, on every page.
+    fn recording_card(&mut self, ui: &mut egui::Ui) {
+        let p = theme::pal(ui);
+        let Some(rec) = &self.recording else {
+            return;
+        };
+        let pulse = ((ui.input(|i| i.time) * 3.5).sin() * 0.5 + 0.5) as f32;
+        let elapsed = fmt_time(rec.started.elapsed().as_secs());
+        let game = rec.game.as_deref().map(names::display_name);
+        let mut stop = false;
+        egui::Frame::none()
+            .fill(p.card)
+            .stroke(egui::Stroke::new(1.0_f32, p.record))
+            .rounding(theme::CONTROL_ROUNDING + 2.0)
+            .inner_margin(12.0)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("\u{25CF}")
+                            .size(14.0)
+                            .color(p.record.gamma_multiply(0.45 + 0.55 * pulse)),
+                    );
+                    ui.label(RichText::new("Recording").font(theme::font::medium(14.0)));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(RichText::new(elapsed).font(theme::font::mono(13.0)));
+                    });
+                });
+                if let Some(game) = game {
+                    kit::clipped(ui, kit::muted(ui, game));
+                }
+                stop = ui
+                    .add(
+                        egui::Button::new(
+                            RichText::new(format!("{}  Stop", icons::STOP)).color(Color32::WHITE),
+                        )
+                        .fill(p.record)
+                        .min_size(egui::vec2(ui.available_width(), 32.0)),
+                    )
+                    .clicked();
+            });
+        if stop {
+            self.send(worker::Cmd::Stop);
+        }
+        ui.add_space(12.0);
+    }
+
+    fn nav_items(&self) -> Vec<NavItem<'_>> {
+        let latest = self.latest.as_ref();
+        let cpu_sub = latest.map(|s| match s.cpu_temp_c {
+            Some(t) => format!("{:.0}% · {t:.0} °C", s.cpu.usage_pct),
+            None => format!("{:.0}% usage", s.cpu.usage_pct),
+        });
+        let gpu_sub = match latest.and_then(|s| s.gpu.as_ref()) {
+            Some(gpu) => Some(match gpu.temp_c {
+                Some(temp) => format!("{}% · {temp} °C", gpu.util_pct),
+                None => format!("{}% usage", gpu.util_pct),
+            }),
+            None => Some("not detected".to_string()),
+        };
+        let ram_total = self.info.as_ref().map(|i| i.ram_total_mib).unwrap_or(0) as f64 / 1024.0;
+        let mem_sub = latest.map(|s| {
+            let used = s.ram_used_mib as f64 / 1024.0;
+            if ram_total > 0.0 {
+                format!("{used:.1}/{ram_total:.1} GB")
+            } else {
+                format!("{used:.1} GB")
+            }
+        });
+        let count = self.recordings.rows.len();
+        vec![
+            NavItem::plain(Page::Overview, icons::GAUGE, "Overview"),
+            NavItem {
+                page: Page::Cpu,
+                icon: icons::CPU,
+                title: "CPU",
+                sub: cpu_sub,
+                graph: Some((&self.hist.cpu_pct, 100.0)),
+            },
+            NavItem {
+                page: Page::Gpu,
+                icon: icons::GRAPHICS_CARD,
+                title: "GPU",
+                sub: gpu_sub,
+                graph: (!self.hist.gpu_util_pct.is_empty())
+                    .then_some((&self.hist.gpu_util_pct, 100.0)),
+            },
+            NavItem {
+                page: Page::Memory,
+                icon: icons::MEMORY,
+                title: "Memory",
+                sub: mem_sub,
+                graph: Some((&self.hist.ram_gb, ram_total.max(1.0))),
+            },
+            NavItem {
+                page: Page::Recordings,
+                icon: icons::LIST_BULLETS,
+                title: "Recordings",
+                sub: Some(format!("{count} saved")),
+                graph: None,
+            },
+            NavItem::plain(Page::Settings, icons::GEAR_SIX, "Settings"),
+        ]
+    }
 }
+
+const SIDEBAR_WIDTH: f32 = 248.0;
 
 struct NavItem<'a> {
     page: Page,
     icon: &'static str,
     title: &'static str,
     sub: Option<String>,
-    graph: Option<&'a VecDeque<f64>>,
-    y_max: Option<f64>,
+    graph: Option<(&'a VecDeque<f64>, f64)>,
 }
 
 impl NavItem<'_> {
@@ -1010,106 +1042,76 @@ impl NavItem<'_> {
             title,
             sub: None,
             graph: None,
-            y_max: None,
         }
     }
 }
 
+/// One sidebar row, painted directly: icon, title, a live value, and a
+/// small graph on the right. Text that does not fit ends in "...".
 fn nav_item(ui: &mut egui::Ui, selected: bool, item: &NavItem) -> bool {
-    let fill = if selected {
-        ACCENT.gamma_multiply(0.18)
-    } else {
-        Color32::TRANSPARENT
-    };
-    let response = egui::Frame::none()
-        .fill(fill)
-        .rounding(6.0)
-        .inner_margin(egui::Margin::symmetric(10.0, 8.0))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(
-                RichText::new(format!("{}  {}", item.icon, item.title))
-                    .strong()
-                    .size(14.0),
-            );
-            if let Some(graph) = item.graph {
-                mini_plot(ui, item.title, graph, item.y_max);
-            }
-            if let Some(sub) = &item.sub {
-                ui.label(RichText::new(sub).weak().size(12.0));
-            }
-        })
-        .response
-        .interact(egui::Sense::click());
+    use theme::font;
+    let p = theme::pal(ui);
+    let height = if item.sub.is_some() { 60.0 } else { 46.0 };
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), height),
+        egui::Sense::click(),
+    );
+    let painter = ui.painter();
+    if selected {
+        painter.rect_filled(rect, theme::CONTROL_ROUNDING + 2.0, p.raised);
+    } else if response.hovered() {
+        painter.rect_filled(
+            rect,
+            theme::CONTROL_ROUNDING + 2.0,
+            p.raised.gamma_multiply(0.6),
+        );
+    }
     if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    response.clicked()
-}
-
-fn mini_plot(ui: &mut egui::Ui, id: &str, data: &VecDeque<f64>, y_max: Option<f64>) {
-    use egui_plot::{Line, Plot, PlotPoints};
-    let points: Vec<[f64; 2]> = data
-        .iter()
-        .enumerate()
-        .map(|(i, &v)| [i as f64 - (HISTORY as f64 - 1.0), v])
-        .collect();
-    let mut plot = Plot::new(format!("mini-{id}"))
-        .height(30.0)
-        .show_axes(false)
-        .show_grid(false)
-        .show_background(false)
-        .show_x(false)
-        .show_y(false)
-        .allow_zoom(false)
-        .allow_drag(false)
-        .allow_scroll(false)
-        .allow_boxed_zoom(false)
-        .include_x(-(HISTORY as f64 - 1.0))
-        .include_x(0.0)
-        .include_y(0.0);
-    if let Some(y) = y_max {
-        plot = plot.include_y(y);
+    let graph_w = if item.graph.is_some() { 64.0 } else { 0.0 };
+    let text_left = rect.left() + 46.0;
+    let text_w = rect.right() - 12.0 - graph_w - 8.0 - text_left;
+    painter.text(
+        egui::pos2(rect.left() + 24.0, rect.center().y),
+        egui::Align2::CENTER_CENTER,
+        item.icon,
+        egui::FontId::proportional(20.0),
+        if selected { p.text } else { p.muted },
+    );
+    let elided = |text: &str, font: egui::FontId, color: Color32| {
+        let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), font, color);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(text_w.max(10.0));
+        ui.painter().layout_job(job)
+    };
+    let title = elided(item.title, font::medium(15.0), p.text);
+    match &item.sub {
+        Some(sub) => {
+            let sub = elided(sub, font::mono(12.5), p.muted);
+            painter.galley(egui::pos2(text_left, rect.center().y - 19.0), title, p.text);
+            painter.galley(egui::pos2(text_left, rect.center().y + 3.0), sub, p.muted);
+        }
+        None => {
+            let y = rect.center().y - title.size().y / 2.0;
+            painter.galley(egui::pos2(text_left, y), title, p.text);
+        }
     }
-    plot.show(ui, |plot_ui| {
-        plot_ui.line(
-            Line::new(PlotPoints::from(points))
-                .color(ACCENT)
-                .width(1.5_f32)
-                .fill(0.0_f32),
+    if let Some((data, y_max)) = item.graph {
+        let graph = egui::Rect::from_min_size(
+            egui::pos2(rect.right() - 12.0 - graph_w, rect.center().y - 12.0),
+            egui::vec2(graph_w, 24.0),
         );
-    });
-}
-
-fn apply_style(ctx: &egui::Context) {
-    for theme in [egui::Theme::Dark, egui::Theme::Light] {
-        ctx.style_mut_of(theme, |style| {
-            style.spacing.item_spacing = egui::vec2(10.0, 8.0);
-            style.spacing.button_padding = egui::vec2(12.0, 6.0);
-            style.visuals.widgets.noninteractive.rounding = egui::Rounding::same(6.0);
-            style.visuals.widgets.inactive.rounding = egui::Rounding::same(6.0);
-            style.visuals.widgets.hovered.rounding = egui::Rounding::same(6.0);
-            style.visuals.widgets.active.rounding = egui::Rounding::same(6.0);
-            style.visuals.widgets.open.rounding = egui::Rounding::same(6.0);
-            style.visuals.selection.bg_fill = ACCENT;
-            style.visuals.hyperlink_color = ACCENT;
-            // Slightly warm surfaces instead of neutral grey.
-            if theme == egui::Theme::Dark {
-                style.visuals.window_fill = Color32::from_rgb(26, 22, 19);
-                style.visuals.panel_fill = Color32::from_rgb(26, 22, 19);
-                style.visuals.extreme_bg_color = Color32::from_rgb(19, 16, 14);
-                style.visuals.faint_bg_color = Color32::from_rgb(38, 32, 27);
-                style.visuals.widgets.noninteractive.bg_stroke.color =
-                    Color32::from_rgb(62, 52, 44);
-            } else {
-                style.visuals.window_fill = Color32::from_rgb(251, 247, 243);
-                style.visuals.panel_fill = Color32::from_rgb(251, 247, 243);
-                style.visuals.faint_bg_color = Color32::from_rgb(243, 236, 229);
-                style.visuals.widgets.noninteractive.bg_stroke.color =
-                    Color32::from_rgb(224, 213, 203);
-            }
-        });
+        kit::spark(
+            ui.painter(),
+            graph,
+            data.iter().copied(),
+            HISTORY,
+            y_max,
+            p.accent,
+            0.35,
+        );
     }
+    response.clicked()
 }
 
 /// Asks GitHub for a newer release, off the UI thread. Opt-out via
@@ -1128,25 +1130,6 @@ fn spawn_update_check(
         });
     }
     rx
-}
-
-/// Card container used across pages.
-pub fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    egui::Frame::none()
-        .fill(ui.visuals().faint_bg_color)
-        .stroke(egui::Stroke::new(
-            1.0_f32,
-            ui.visuals().widgets.noninteractive.bg_stroke.color,
-        ))
-        .rounding(8.0)
-        .inner_margin(12.0)
-        .show(ui, |ui| {
-            // Cards span the column they are in, so a page of them lines
-            // up instead of each shrinking to its own content.
-            ui.set_width(ui.available_width());
-            add(ui)
-        })
-        .inner
 }
 
 #[cfg(test)]

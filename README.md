@@ -1,4 +1,9 @@
-# heatlog
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
+    <img src="docs/logo-light.svg" alt="heatlog" height="64">
+  </picture>
+</h1>
 
 [![CI](https://github.com/Hami-K/heatlog/actions/workflows/ci.yml/badge.svg)](https://github.com/Hami-K/heatlog/actions/workflows/ci.yml)
 
@@ -34,31 +39,37 @@ command line tool) as portable downloads that run without installing, and
 
 ## Desktop app
 
-![The heatlog desktop app's Overview page: "Running cool", gauges for CPU
-usage, memory, GPU usage, GPU temperature and CPU temperature, and a
-60-second activity graph](docs/overview.png)
+![The heatlog desktop app's Overview page in the dark theme: the CPU at 53 °C
+on a cool-to-hot scale with 47 °C of headroom before it slows down, cards
+for CPU usage, CPU speed, GPU usage and memory, a 60-second activity chart
+and the latest recording](docs/overview-dark.png)
 
-The app is laid out like a modern Windows system tool, with a warm "heat"
-theme: temperature visuals run a cool-blue to amber to rust-red scale, so
-colour itself shows how hot things are.
-
-- Live monitoring of CPU, GPU and memory: 60-second graphs, stat grids, and a
-  sidebar with mini graphs and current values, updating every second
-- An Overview dashboard with heat-coloured gauges and a plain-language health
-  status ("Running cool", "Getting warm", "Too hot - slowing down")
-- One-click recording with a running timer, plus auto-record that starts when
-  a configured game launches and stops when it exits (Ctrl+R also toggles)
-- A Recordings page listing past sessions with verdict pills, peak
-  temperatures and a sparkline preview; opening one shows the verdict,
-  possible causes for its slow moments, charts with point-snapping
-  tooltips, technical details, and an Export HTML button
-- A slowdown timeline on each recording: every stretch where the machine
-  held performance back, marked along the session. Pick one and heatlog
-  shows that exact moment beside the half minute before it - temperatures,
-  clocks, power, which programs were busy - with a technical breakdown
-  underneath: what the hardware reported first, how far the clocks fell,
-  how fast the temperature was climbing into it, and whether a power limit
-  was hit
+- **Overview**: how far the CPU is from slowing itself down, on a heat scale
+  from 30 to 100 °C, measured against the CPU's own throttle point when it
+  can be read (Intel, through PawnIO) and a typical 90 °C otherwise. One
+  section per GPU beside it; a GPU that reports no temperature says so
+  rather than showing zero.
+- **Cards only for what this machine reports**: CPU usage and speed, one
+  card per GPU, memory, and - when the hardware reports them - GPU speed,
+  GPU power and fan speed. A sensor that is missing has no card at all, and
+  a "Sources" row says where each reading comes from and how complete it is.
+- **Recording**: one button with a running timer, or auto-record that starts
+  when a configured game launches and stops when it exits (Ctrl+R toggles
+  either way). A recording in progress shows in the sidebar on every page.
+- **Recordings**: a searchable table with filters per game, "Slowed down"
+  and "This week"; each row shows length, peak temperatures, a verdict and
+  an activity sparkline, and opens its report.
+- **Session report**: the verdict in plain words, summary cards, a timeline
+  switchable between temperature, speed, power, usage and fans, with the hot
+  zone shaded and each slowdown marked and numbered. Each slowdown opens into
+  its possible causes, a technical breakdown (first signal, speed drop,
+  temperature rise, power limit, recovery) and that moment beside the half
+  minute before it. Export report writes the HTML report.
+- **Light and dark themes**, or follow Windows (the default), switching live
+  when Windows does. Fonts are bundled, so nothing is downloaded.
+- The layout reflows with the window: cards move to the next row rather than
+  shrink, two-column parts stack, and long names end in "..." with the full
+  name on hover.
 
 ## Command line
 
@@ -87,7 +98,12 @@ throttling (driver-reported) and estimated CPU slowdowns, temperature charts
 show the hot zone, and the full technical numbers sit in a collapsible
 section. Long sessions are downsampled in a way that preserves spikes.
 
-<!-- SCREENSHOTS: add app and report screenshots here -->
+### Screenshots
+
+![The Overview page in the light theme](docs/overview-light.png)
+
+![The Recordings page in the light theme: a table of sessions with their
+length, peak temperatures, verdict and an activity sparkline](docs/recordings-light.png)
 
 ## Graphics cards
 
@@ -253,6 +269,8 @@ can be edited from the app's Settings page:
   keeps them forever
 - `record_processes` - record which programs were busy, so reports can
   suggest what caused a slowdown (see below)
+- `theme` - the app's colours: `system` follows Windows (default), or
+  `light` / `dark`
 
 Sessions are JSON Lines files (`.jsonl`), one metadata line followed by one
 JSON object per sample, so a crash or kill loses at most the last sample.
@@ -397,6 +415,13 @@ larger share of one core, because the processor itself is running slower.
 The WMI provider process that serves the performance-counter queries
 (WmiPrvSE) showed no measurable CPU increase.
 
+The v0.5.0 redesign was measured against v0.4.2 back to back on the same
+laptop, on battery, with the Overview open and focused for a minute: 5.0%
+and 5.3% of a core for v0.4.2, 5.7% and 5.4% for v0.5.0, with private memory
+up from 62 MB to 67 MB. The gap between versions is about the size of the
+gap between repeated runs. The app still only
+redraws when a sample arrives or a value is gliding.
+
 ## How it works
 
 - **GPU** - NVIDIA through NVML (the library behind `nvidia-smi`):
@@ -462,3 +487,8 @@ heatlog reports "not reported" rather than a number.
 ## License
 
 MIT - see [LICENSE](LICENSE).
+
+The app bundles three fonts, each under the SIL Open Font License 1.1, with
+their licences in [assets/fonts](assets/fonts): Inter, Space Grotesk and
+JetBrains Mono, cut down to Latin characters. The icons, the flame in the
+logo and the app icon come from [Phosphor](https://phosphoricons.com) (MIT).

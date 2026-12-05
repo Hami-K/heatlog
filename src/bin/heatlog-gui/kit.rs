@@ -1,0 +1,605 @@
+//! The pieces every screen is built from: cards, the wrapping card grid,
+//! pills, chips, switches and the small painted charts. Colours come from
+//! the theme; nothing here knows which screen it is on.
+
+use eframe::egui::{
+    self, Align, Align2, Color32, Layout, Pos2, Rect, Response, RichText, Sense, Stroke, Ui,
+    UiBuilder, Vec2,
+};
+
+use crate::theme::{self, font, pal, CARD_ROUNDING, CONTROL_ROUNDING, GAP, PAD};
+
+// ------------------------------------------------------------------ cards
+
+fn card_frame(ui: &Ui) -> egui::Frame {
+    let p = pal(ui);
+    egui::Frame::none()
+        .fill(p.card)
+        .stroke(Stroke::new(1.0_f32, p.border))
+        .rounding(CARD_ROUNDING)
+        .inner_margin(PAD)
+}
+
+/// A card as wide as the column it is in, as tall as its content.
+pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    card_frame(ui)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add(ui)
+        })
+        .inner
+}
+
+/// A card filling exactly `rect`. Content is clipped to the card, so a
+/// window too small for it never paints over the card beside it.
+pub fn card_in<R>(ui: &mut Ui, rect: Rect, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let p = pal(ui);
+    ui.painter()
+        .rect(rect, CARD_ROUNDING, p.card, Stroke::new(1.0_f32, p.border));
+    let inner = rect.shrink(PAD);
+    let mut child = ui.new_child(
+        UiBuilder::new()
+            .max_rect(inner)
+            .layout(Layout::top_down(Align::Min)),
+    );
+    child.set_clip_rect(inner.expand(2.0).intersect(ui.clip_rect()));
+    add(&mut child)
+}
+
+/// Cards in rows: each at least `min_width`, the columns sharing the row
+/// evenly, rows balanced (5 cards make 3 + 2, not 4 + 1). When the
+/// window narrows, a card moves to the next row rather than shrinking.
+pub fn flow(
+    ui: &mut Ui,
+    count: usize,
+    min_width: f32,
+    height: f32,
+    mut cell: impl FnMut(&mut Ui, usize, Rect),
+) {
+    if count == 0 {
+        return;
+    }
+    let width = ui.available_width();
+    let fit = (((width + GAP) / (min_width + GAP)).floor() as usize).clamp(1, count);
+    let rows = count.div_ceil(fit);
+    let cols = count.div_ceil(rows);
+    let cell_w = (width - GAP * (cols - 1) as f32) / cols as f32;
+    for row in 0..rows {
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), Sense::hover());
+        for col in 0..cols {
+            let i = row * cols + col;
+            if i >= count {
+                break;
+            }
+            let x = rect.left() + col as f32 * (cell_w + GAP);
+            let cell_rect =
+                Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(cell_w, height));
+            cell(ui, i, cell_rect);
+        }
+        if row + 1 < rows {
+            ui.add_space(GAP);
+        }
+    }
+}
+
+/// Two columns side by side, or stacked when the space is narrower than
+/// `breakpoint`. `left_share` is the left column's share of the width;
+/// `divider` draws a rule between the two.
+pub fn split(
+    ui: &mut Ui,
+    breakpoint: f32,
+    left_share: f32,
+    divider: bool,
+    left: impl FnOnce(&mut Ui),
+    right: impl FnOnce(&mut Ui),
+) {
+    let width = ui.available_width();
+    if width < breakpoint {
+        ui.vertical(|ui| {
+            left(ui);
+            ui.add_space(GAP);
+            if divider {
+                ui.separator();
+                ui.add_space(GAP);
+            }
+            right(ui);
+        });
+        return;
+    }
+    let gap = if divider { GAP * 3.0 } else { GAP };
+    let left_w = ((width - gap) * left_share).floor();
+    let right_w = width - gap - left_w;
+    let row = ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = gap;
+        ui.allocate_ui_with_layout(
+            egui::vec2(left_w, 0.0),
+            Layout::top_down(Align::Min),
+            |ui| {
+                ui.set_width(left_w);
+                left(ui);
+            },
+        );
+        ui.allocate_ui_with_layout(
+            egui::vec2(right_w, 0.0),
+            Layout::top_down(Align::Min),
+            |ui| {
+                ui.set_width(right_w);
+                right(ui);
+            },
+        );
+    });
+    if divider {
+        let rect = row.response.rect;
+        let x = rect.left() + left_w + gap / 2.0;
+        ui.painter().line_segment(
+            [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
+            Stroke::new(1.0_f32, pal(ui).border),
+        );
+    }
+}
+
+// ------------------------------------------------------------------- text
+
+/// The small uppercase label above a value: "CPU USAGE".
+pub fn eyebrow(ui: &mut Ui, text: &str) {
+    ui.add(
+        egui::Label::new(
+            RichText::new(text.to_uppercase())
+                .font(font::medium(12.0))
+                .extra_letter_spacing(1.0)
+                .color(pal(ui).muted),
+        )
+        .truncate(),
+    );
+}
+
+/// A label that ends in "..." when it does not fit, with the whole text
+/// on hover.
+pub fn clipped(ui: &mut Ui, text: impl Into<egui::WidgetText>) -> Response {
+    ui.add(egui::Label::new(text).truncate())
+}
+
+/// A big value with its unit set smaller beside it: "56 °C".
+pub fn value(ui: &mut Ui, number: &str, unit: &str, size: f32) {
+    let p = pal(ui);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        ui.label(
+            RichText::new(number)
+                .font(font::mono_bold(size))
+                .color(p.text),
+        );
+        if !unit.is_empty() {
+            ui.label(
+                RichText::new(unit)
+                    .font(font::body(size * 0.5))
+                    .color(p.muted),
+            );
+        }
+    });
+}
+
+pub fn muted(ui: &Ui, text: impl Into<String>) -> RichText {
+    RichText::new(text).color(pal(ui).muted)
+}
+
+/// Page title, one-line subtitle, and room on the right for the page's
+/// own controls. The controls drop below the title when the window is too
+/// narrow for both.
+pub fn page_header(
+    ui: &mut Ui,
+    title: &str,
+    subtitle: &str,
+    controls_width: f32,
+    controls: impl FnOnce(&mut Ui),
+) {
+    let p = pal(ui);
+    let titles = |ui: &mut Ui| {
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 4.0;
+            clipped(
+                ui,
+                RichText::new(title).font(font::heading(30.0)).color(p.text),
+            );
+            if !subtitle.is_empty() {
+                clipped(
+                    ui,
+                    RichText::new(subtitle)
+                        .font(font::body(15.0))
+                        .color(p.muted),
+                );
+            }
+        });
+    };
+    let width = ui.available_width();
+    if controls_width <= 0.0 {
+        titles(ui);
+    } else if width >= controls_width + 280.0 {
+        ui.horizontal(|ui| {
+            ui.allocate_ui_with_layout(
+                egui::vec2(width - controls_width - GAP, 0.0),
+                Layout::top_down(Align::Min),
+                titles,
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), controls);
+        });
+    } else {
+        titles(ui);
+        ui.add_space(8.0);
+        ui.horizontal_wrapped(controls);
+    }
+    ui.add_space(GAP + 4.0);
+}
+
+// ------------------------------------------------------------ small parts
+
+/// A rounded outline with a coloured dot. `tinted` colours the text too,
+/// which is only legible on a card.
+pub fn pill(ui: &mut Ui, color: Color32, text: &str, tinted: bool) -> Response {
+    let p = pal(ui);
+    let text_color = if tinted { color } else { p.text };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_string(), font::medium(13.0), text_color);
+    let size = egui::vec2(galley.size().x + 40.0, 30.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    let painter = ui.painter();
+    painter.rect(
+        rect,
+        rect.height() / 2.0,
+        Color32::TRANSPARENT,
+        Stroke::new(1.0_f32, if tinted { color } else { p.border }),
+    );
+    painter.circle_filled(egui::pos2(rect.left() + 16.0, rect.center().y), 4.0, color);
+    painter.galley(
+        egui::pos2(rect.left() + 28.0, rect.center().y - galley.size().y / 2.0),
+        galley,
+        text_color,
+    );
+    response
+}
+
+/// A source chip: dot, name, and where the reading comes from.
+pub fn chip(ui: &mut Ui, dot: Color32, name: &str, detail: &str) -> Response {
+    let p = pal(ui);
+    let name_g = ui
+        .painter()
+        .layout_no_wrap(name.to_string(), font::medium(13.0), p.text);
+    let detail_g = ui
+        .painter()
+        .layout_no_wrap(detail.to_string(), font::body(13.0), p.muted);
+    let size = egui::vec2(name_g.size().x + detail_g.size().x + 48.0, 30.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let painter = ui.painter();
+    painter.rect(rect, 15.0, p.card, Stroke::new(1.0_f32, p.border));
+    painter.circle_filled(egui::pos2(rect.left() + 16.0, rect.center().y), 4.0, dot);
+    let y = rect.center().y - name_g.size().y / 2.0;
+    let name_w = name_g.size().x;
+    painter.galley(egui::pos2(rect.left() + 28.0, y), name_g, p.text);
+    painter.galley(
+        egui::pos2(rect.left() + 36.0 + name_w, y),
+        detail_g,
+        p.muted,
+    );
+    response
+}
+
+/// One-of-several buttons in a track. Returns the newly picked value.
+pub fn segmented<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    options: &[(T, &str)],
+    current: T,
+    width: f32,
+) -> Option<T> {
+    let p = pal(ui);
+    let height = 34.0;
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), Sense::hover());
+    ui.painter()
+        .rect_filled(rect, CONTROL_ROUNDING + 2.0, p.raised);
+    let seg_w = (rect.width() - 6.0) / options.len() as f32;
+    let mut picked = None;
+    for (i, (value, label)) in options.iter().enumerate() {
+        let seg = Rect::from_min_size(
+            egui::pos2(rect.left() + 3.0 + i as f32 * seg_w, rect.top() + 3.0),
+            egui::vec2(seg_w, height - 6.0),
+        );
+        let response = ui.interact(seg, ui.id().with(("seg", label)), Sense::click());
+        let selected = *value == current;
+        if selected {
+            ui.painter().rect(
+                seg,
+                CONTROL_ROUNDING,
+                p.card,
+                Stroke::new(1.0_f32, p.border),
+            );
+        } else if response.hovered() {
+            ui.painter()
+                .rect_filled(seg, CONTROL_ROUNDING, p.border.gamma_multiply(0.5));
+        }
+        ui.painter().text(
+            seg.center(),
+            Align2::CENTER_CENTER,
+            *label,
+            if selected {
+                font::medium(13.0)
+            } else {
+                font::body(13.0)
+            },
+            if selected { p.text } else { p.muted },
+        );
+        if response.clicked() && !selected {
+            picked = Some(*value);
+        }
+        if response.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+    }
+    picked
+}
+
+/// An on/off switch.
+pub fn toggle(ui: &mut Ui, on: &mut bool, enabled: bool) -> Response {
+    let p = pal(ui);
+    let size = egui::vec2(40.0, 22.0);
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, mut response) = ui.allocate_exact_size(size, sense);
+    if response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+    let track = match (*on, enabled) {
+        (true, true) => p.green,
+        (true, false) => p.green.gamma_multiply(0.5),
+        (false, _) => p.border,
+    };
+    ui.painter().rect_filled(rect, rect.height() / 2.0, track);
+    let x = if *on {
+        rect.right() - rect.height() / 2.0
+    } else {
+        rect.left() + rect.height() / 2.0
+    };
+    ui.painter().circle_filled(
+        egui::pos2(x, rect.center().y),
+        rect.height() / 2.0 - 3.0,
+        Color32::WHITE,
+    );
+    if enabled && response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    response
+}
+
+/// A plain bordered button on the card colour.
+pub fn outline_button(ui: &mut Ui, text: impl Into<egui::WidgetText>) -> Response {
+    let p = pal(ui);
+    ui.add(
+        egui::Button::new(text)
+            .fill(p.card)
+            .stroke(Stroke::new(1.0_f32, p.border))
+            .min_size(egui::vec2(0.0, 36.0)),
+    )
+}
+
+/// A text-only button in the accent colour, for "All recordings".
+pub fn link(ui: &mut Ui, text: &str) -> Response {
+    let p = pal(ui);
+    let response = ui.add(
+        egui::Button::new(RichText::new(text).font(font::medium(14.0)).color(p.accent))
+            .frame(false),
+    );
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    response
+}
+
+// ----------------------------------------------------------------- bars
+
+/// The grey striped bar that stands where a reading would be when a
+/// sensor reports nothing: visibly a gap, not a zero.
+pub fn hatched_bar(ui: &mut Ui) {
+    let p = pal(ui);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 10.0), Sense::hover());
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 5.0, p.track);
+    let stroke = Stroke::new(2.0_f32, p.border);
+    let mut x = rect.left() + rect.height();
+    while x < rect.right() - rect.height() {
+        painter.line_segment(
+            [
+                egui::pos2(x, rect.bottom()),
+                egui::pos2(x + rect.height(), rect.top()),
+            ],
+            stroke,
+        );
+        x += 8.0;
+    }
+}
+
+/// The heat scale from 30 to 100 °C, a marker at `celsius`, and tick
+/// labels underneath.
+pub fn heat_bar(ui: &mut Ui, celsius: Option<f64>) {
+    let p = pal(ui);
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 22.0), Sense::hover());
+    let bar = Rect::from_center_size(rect.center(), egui::vec2(width, 10.0));
+    let r = bar.height() / 2.0;
+    let painter = ui.painter();
+    // Rounded ends in the end colours, a mesh of gradient stops between.
+    painter.circle_filled(
+        egui::pos2(bar.left() + r, bar.center().y),
+        r,
+        theme::heat_color(0.0),
+    );
+    painter.circle_filled(
+        egui::pos2(bar.right() - r, bar.center().y),
+        r,
+        theme::heat_color(1.0),
+    );
+    let mut mesh = egui::Mesh::default();
+    let steps = 24;
+    for i in 0..=steps {
+        let t = i as f32 / steps as f32;
+        let x = bar.left() + r + (bar.width() - 2.0 * r) * t;
+        let color = theme::heat_color(t);
+        mesh.colored_vertex(egui::pos2(x, bar.top()), color);
+        mesh.colored_vertex(egui::pos2(x, bar.bottom()), color);
+        if i > 0 {
+            let k = (i * 2) as u32;
+            mesh.add_triangle(k - 2, k - 1, k);
+            mesh.add_triangle(k - 1, k, k + 1);
+        }
+    }
+    painter.add(mesh);
+    if let Some(c) = celsius {
+        let x = bar.left() + bar.width() * theme::temp_frac(c).clamp(0.0, 1.0);
+        let marker = Rect::from_center_size(egui::pos2(x, bar.center().y), egui::vec2(5.0, 22.0));
+        painter.rect(marker.expand(2.0), 3.0, p.card, Stroke::NONE);
+        painter.rect_filled(marker, 2.5, p.text);
+    }
+    ui.add_space(2.0);
+    let (labels, _) = ui.allocate_exact_size(egui::vec2(width, 16.0), Sense::hover());
+    for t in [30.0, 50.0, 70.0, 90.0] {
+        let x = labels.left() + labels.width() * theme::temp_frac(t);
+        let align = if t == 30.0 {
+            Align2::LEFT_TOP
+        } else {
+            Align2::CENTER_TOP
+        };
+        ui.painter().text(
+            egui::pos2(x, labels.top()),
+            align,
+            format!("{t:.0}"),
+            font::mono(12.0),
+            p.muted,
+        );
+    }
+    ui.painter().text(
+        labels.right_top(),
+        Align2::RIGHT_TOP,
+        "100 °C",
+        font::mono(12.0),
+        p.muted,
+    );
+}
+
+// --------------------------------------------------------------- charts
+
+/// A line with a soft fill down to `base_y`, fading towards the bottom.
+pub fn line_area(painter: &egui::Painter, points: &[Pos2], base_y: f32, color: Color32, fill: f32) {
+    if points.len() < 2 {
+        return;
+    }
+    if fill > 0.0 {
+        let top = color.gamma_multiply(fill);
+        let bottom = color.gamma_multiply(fill * 0.15);
+        let mut mesh = egui::Mesh::default();
+        for (i, pt) in points.iter().enumerate() {
+            mesh.colored_vertex(*pt, top);
+            mesh.colored_vertex(egui::pos2(pt.x, base_y), bottom);
+            if i > 0 {
+                let k = (i * 2) as u32;
+                mesh.add_triangle(k - 2, k - 1, k);
+                mesh.add_triangle(k - 1, k, k + 1);
+            }
+        }
+        painter.add(mesh);
+    }
+    painter.add(egui::Shape::line(
+        points.to_vec(),
+        Stroke::new(1.75_f32, color),
+    ));
+}
+
+/// A live series in `rect`: newest at the right edge, `slots` points
+/// across, values from 0 to `y_max`.
+pub fn spark(
+    painter: &egui::Painter,
+    rect: Rect,
+    values: impl ExactSizeIterator<Item = f64>,
+    slots: usize,
+    y_max: f64,
+    color: Color32,
+    fill: f32,
+) {
+    let n = values.len();
+    let step = rect.width() / (slots.max(2) - 1) as f32;
+    let points: Vec<Pos2> = values
+        .enumerate()
+        .map(|(i, v)| {
+            let x = rect.right() - (n - 1 - i) as f32 * step;
+            let y = rect.bottom() - ((v / y_max.max(1e-9)).clamp(0.0, 1.0) as f32) * rect.height();
+            egui::pos2(x, y)
+        })
+        .collect();
+    line_area(painter, &points, rect.bottom(), color, fill);
+}
+
+/// Maps a data point into a chart rectangle.
+pub fn to_screen(rect: Rect, x: (f64, f64), y: (f64, f64), point: [f64; 2]) -> Pos2 {
+    let fx = ((point[0] - x.0) / (x.1 - x.0).max(1e-9)) as f32;
+    let fy = ((point[1] - y.0) / (y.1 - y.0).max(1e-9)).clamp(0.0, 1.0) as f32;
+    egui::pos2(
+        rect.left() + rect.width() * fx,
+        rect.bottom() - rect.height() * fy,
+    )
+}
+
+/// Round numbers for an axis: about `want` steps from `lo` to `hi`.
+pub fn nice_ticks(lo: f64, hi: f64, want: usize) -> Vec<f64> {
+    let span = (hi - lo).max(1e-9);
+    let raw = span / want.max(1) as f64;
+    let mag = 10f64.powf(raw.log10().floor());
+    let step = [1.0, 2.0, 5.0, 10.0]
+        .into_iter()
+        .map(|m| m * mag)
+        .find(|s| *s >= raw)
+        .unwrap_or(10.0 * mag);
+    let mut ticks = Vec::new();
+    let mut t = (lo / step).ceil() * step;
+    while t <= hi + 1e-9 {
+        ticks.push(t);
+        t += step;
+    }
+    ticks
+}
+
+/// A small readout box drawn by the painter, next to `anchor` and kept
+/// inside `bounds`. Drawn rather than shown as a tooltip: a tooltip is a
+/// layer that keeps animating, and costs more than the chart.
+pub fn readout(
+    painter: &egui::Painter,
+    bounds: Rect,
+    anchor: Pos2,
+    text: &str,
+    p: &theme::Palette,
+) {
+    let galley = painter.layout_no_wrap(text.to_string(), font::medium(12.5), p.text);
+    let size = galley.size() + Vec2::new(16.0, 10.0);
+    let mut pos = anchor + Vec2::new(10.0, -size.y - 8.0);
+    if pos.x + size.x > bounds.right() {
+        pos.x = anchor.x - size.x - 10.0;
+    }
+    if pos.y < bounds.top() {
+        pos.y = anchor.y + 10.0;
+    }
+    let rect = Rect::from_min_size(pos, size);
+    painter.rect(rect, 6.0, p.card, Stroke::new(1.0_f32, p.border));
+    painter.galley(rect.min + Vec2::new(8.0, 5.0), galley, p.text);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::nice_ticks;
+
+    #[test]
+    fn axis_ticks_land_on_round_numbers() {
+        assert_eq!(nice_ticks(0.0, 100.0, 4), vec![0.0, 50.0, 100.0]);
+        assert_eq!(nice_ticks(52.0, 95.0, 5), vec![60.0, 70.0, 80.0, 90.0]);
+        assert_eq!(nice_ticks(0.0, 2.6, 4), vec![0.0, 1.0, 2.0]);
+    }
+}
