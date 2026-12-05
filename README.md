@@ -52,6 +52,13 @@ colour itself shows how hot things are.
   temperatures and a sparkline preview; opening one shows the verdict,
   possible causes for its slow moments, charts with point-snapping
   tooltips, technical details, and an Export HTML button
+- A slowdown timeline on each recording: every stretch where the machine
+  held performance back, marked along the session. Pick one and heatlog
+  shows that exact moment beside the half minute before it - temperatures,
+  clocks, power, which programs were busy - with a technical breakdown
+  underneath: what the hardware reported first, how far the clocks fell,
+  how fast the temperature was climbing into it, and whether a power limit
+  was hit
 
 ## Command line
 
@@ -162,6 +169,13 @@ usually does report them. heatlog takes the temperature from the first
 source that has one and the fan speeds from whichever source has those,
 even if that is the other app. When neither does, the CPU page says so
 instead of showing nothing.
+
+Settings has an **Administrator rights** section for this: a button to
+restart heatlog elevated now, and a switch to have Windows always start it
+that way. The switch sets the same per-user compatibility flag as the
+Compatibility tab in heatlog's file properties, so it applies to every
+shortcut and survives updates; Windows still shows its permission prompt
+each time. Leave it off and heatlog behaves exactly as before.
 
 You can pin one source in Settings (or `temp_source` in the config file):
 `auto` uses the best one available, or name `pawnio`,
@@ -430,6 +444,20 @@ The binaries are `target\release\heatlog-gui.exe` and
 ```
 ISCC.exe /DAppVersion=0.2.0 installer\heatlog.iss
 ```
+
+## How this was built
+
+heatlog was written with an AI assistant (Claude) doing most of the typing,
+directed, reviewed and tested by me. That shows up in the code in ways worth
+being upfront about: the comments are unusually thorough, and the commit
+messages explain reasoning at length.
+
+What it does not change is how the numbers got here. Every figure quoted in
+this README - overhead percentages, the GPU comparisons against Task
+Manager, the PawnIO readings checked against LibreHardwareMonitor - was
+measured on real hardware, and anything that could not be verified says so,
+in the app and in the release notes. Where a reading cannot be trusted,
+heatlog reports "not reported" rather than a number.
 
 ## License
 

@@ -78,7 +78,7 @@ fn causes_html(found: &[report::causes::Cause]) -> String {
         return String::new();
     }
     let mut out = String::from(
-        "<h2>Possible causes</h2><p class=\"note\">Read off the recording, so these are          suggestions rather than certainties.</p><ul class=\"causes\">",
+        "<h2>Possible causes</h2><p class=\"note\">Read off the recording, so these are suggestions rather than certainties.</p><ul class=\"causes\">",
     );
     for cause in found {
         let _ = write!(
