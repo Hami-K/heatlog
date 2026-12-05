@@ -40,6 +40,8 @@ Source: "..\target\release\heatlog.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "heatlog.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
+; Licences of the fonts bundled inside heatlog-gui.exe.
+Source: "..\assets\fonts\*-OFL.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 
 ; AppUserModelID matches the id heatlog sets on its own window, so
 ; Windows treats a pinned shortcut and the running app as one app - which
