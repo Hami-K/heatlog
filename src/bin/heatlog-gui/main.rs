@@ -274,6 +274,12 @@ pub struct App {
     pub installing: Option<&'static str>,
     /// When the last frame started, for the frame cap.
     last_frame: Instant,
+    /// Whether Windows is set to start heatlog elevated. Read once:
+    /// only this page changes it.
+    pub always_admin: bool,
+    /// Set when heatlog has asked Windows to start an elevated copy and
+    /// is waiting a moment before closing itself.
+    pending_close: bool,
     /// When the temperature sources were last looked for, so the setup
     /// page can re-scan on a timer without doing it every frame.
     last_probe: Instant,
@@ -322,6 +328,8 @@ impl App {
             notes_rx,
             installing: None,
             last_frame: Instant::now(),
+            always_admin: heatlog::elevate::always_elevated(),
+            pending_close: false,
             last_probe: Instant::now(),
             install_error: None,
             install_rx: None,
@@ -375,6 +383,21 @@ impl App {
             std::thread::sleep(frame - since);
         }
         self.last_frame = Instant::now();
+    }
+
+    /// Starts a new heatlog with administrator rights and closes this
+    /// one. Never while recording: the recording would be lost.
+    pub fn restart_as_admin(&mut self) {
+        if self.recording.is_some() {
+            return;
+        }
+        match heatlog::elevate::restart_as_admin() {
+            Ok(()) => {
+                self.set_status("Starting heatlog as administrator - accept the prompt.");
+                self.pending_close = true;
+            }
+            Err(e) => self.error = Some(format!("{e:#}")),
+        }
     }
 
     pub fn set_status(&mut self, text: &str) {
@@ -625,6 +648,14 @@ impl eframe::App for App {
                     }
                 }
             }
+        }
+        if self.pending_close {
+            // The elevated copy needs a moment to appear; closing
+            // instantly makes it look as though nothing happened.
+            if self.status_text().is_none() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            ctx.request_repaint_after(Duration::from_millis(200));
         }
         if ctx.input(|i| i.viewport().minimized) == Some(true) {
             return; // nothing to draw, and no repaints to schedule

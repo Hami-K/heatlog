@@ -1533,7 +1533,7 @@ pub fn settings(ui: &mut egui::Ui, app: &mut App) -> Option<crate::Page> {
             );
             ui.label(
                 RichText::new(
-                    "Lets reports suggest what caused a slowdown, for example a browser                      using the processor while a game stuttered. Program names are written                      into the recording files on this PC and sent nowhere. Turn this off to                      record hardware readings only.",
+                    "Lets reports suggest what caused a slowdown, for example a browser using the processor while a game stuttered. Program names are written into the recording files on this PC and sent nowhere. Turn this off to record hardware readings only.",
                 )
                 .weak()
                 .small(),
@@ -1599,6 +1599,56 @@ pub fn settings(ui: &mut egui::Ui, app: &mut App) -> Option<crate::Page> {
             ui.add_space(6.0);
             if ui.button("Open setup").clicked() {
                 nav = Some(crate::Page::TempSetup);
+            }
+        });
+        ui.add_space(8.0);
+
+        card(ui, |ui| {
+            ui.label(RichText::new("Administrator rights").strong());
+            let elevated = heatlog::elevate::is_elevated();
+            ui.label(
+                RichText::new(match elevated {
+                    true => "heatlog is running as administrator, so it can read the CPU's own temperature through PawnIO.",
+                    false => "heatlog is running normally. PawnIO's driver only answers programs with administrator rights, so CPU temperature comes from LibreHardwareMonitor or HWiNFO instead.",
+                })
+                .weak()
+                .small(),
+            );
+            ui.add_space(4.0);
+            let mut always = app.always_admin;
+            if ui
+                .checkbox(&mut always, "Always start heatlog as administrator")
+                .changed()
+            {
+                match heatlog::elevate::set_always_elevated(always) {
+                    Ok(()) => {
+                        app.always_admin = always;
+                        app.set_status(match always {
+                            true => "heatlog will ask for administrator rights when it starts.",
+                            false => "heatlog will start normally.",
+                        });
+                    }
+                    Err(e) => app.error = Some(format!("could not change the setting: {e:#}")),
+                }
+            }
+            ui.label(
+                RichText::new(
+                    "Windows will show its permission prompt each time heatlog starts. This is the same switch as the Compatibility tab in heatlog's file properties, and it applies to this user account only.",
+                )
+                .weak()
+                .small(),
+            );
+            if !elevated {
+                ui.add_space(4.0);
+                ui.add_enabled_ui(app.recording.is_none(), |ui| {
+                    if ui
+                        .button("Restart as administrator now")
+                        .on_disabled_hover_text("Not while a recording is running")
+                        .clicked()
+                    {
+                        app.restart_as_admin();
+                    }
+                });
             }
         });
         ui.add_space(8.0);

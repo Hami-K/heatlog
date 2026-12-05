@@ -353,7 +353,7 @@ pub(crate) fn reg_value(key: &str, name: &str) -> Option<String> {
     (!value.is_empty()).then_some(value)
 }
 
-fn reg(args: &[&str]) -> Option<String> {
+pub(crate) fn reg(args: &[&str]) -> Option<String> {
     use std::os::windows::process::CommandExt;
     // Without this a console window flashes up over the app.
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
