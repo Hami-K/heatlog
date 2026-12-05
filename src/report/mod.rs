@@ -386,6 +386,13 @@ fn verdict_level(
 /// Plain-language session verdict: a level ("good", "warn", "bad", "na")
 /// and one or two sentences, shared by the HTML report and the GUI.
 pub fn verdict(s: &Summary) -> (&'static str, String) {
+    let (class, lines) = verdict_lines(s);
+    (class, lines.join(" "))
+}
+
+/// The verdict sentence by sentence, the headline first, for a display
+/// that sets the headline apart from the explanation.
+pub fn verdict_lines(s: &Summary) -> (&'static str, Vec<String>) {
     let (mut thermal, mut other) = (0usize, 0usize);
     let mut thermal_at = None;
     let mut thermal_most_secs = 0;
@@ -479,7 +486,7 @@ pub fn verdict(s: &Summary) -> (&'static str, String) {
         ),
         Cooling::Unknown => {}
     }
-    (class, lines.join(" "))
+    (class, lines)
 }
 
 /// Compares fan speed during thermal throttling against the fastest the
