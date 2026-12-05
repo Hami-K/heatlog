@@ -396,15 +396,9 @@ impl App {
     }
 
     /// Installs the update inside heatlog: the dialog takes over from
-    /// here. A release that published no program files (nothing to swap)
-    /// falls back to its page on GitHub.
+    /// here. Only releases whose files are all built are ever offered.
     fn start_update(&mut self, ctx: &egui::Context, available: &heatlog::update::Available) {
         if self.recording.is_some() || self.install.is_some() {
-            return;
-        }
-        if available.app_files.is_empty() {
-            pages::open_url(&available.page_url);
-            self.update = None;
             return;
         }
         self.install = Some(updater::start(available, ctx));

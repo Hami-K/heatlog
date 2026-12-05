@@ -28,7 +28,6 @@ const UNINSTALL_KEY: &str = concat!(
 #[derive(Deserialize)]
 struct GhRelease {
     tag_name: String,
-    html_url: String,
     #[serde(default)]
     body: String,
     #[serde(default)]
@@ -57,7 +56,6 @@ pub struct Available {
     pub notes: String,
     /// The checksum list; without it heatlog refuses to install.
     pub checksums_url: Option<String>,
-    pub page_url: String,
 }
 
 #[derive(Debug, Clone)]
@@ -100,6 +98,7 @@ fn pick(releases: Vec<GhRelease>, include_prereleases: bool, current: &str) -> O
     releases
         .into_iter()
         .filter(|r| !r.draft && (include_prereleases || !r.prerelease))
+        .filter(ready)
         .filter(|r| is_newer(&r.tag_name, current))
         .reduce(|best, r| {
             if is_newer(&r.tag_name, &best.tag_name) {
@@ -108,6 +107,17 @@ fn pick(releases: Vec<GhRelease>, include_prereleases: bool, current: &str) -> O
                 best
             }
         })
+}
+
+/// A release is published before the release workflow has built and
+/// attached its files, which takes minutes. Until every program and the
+/// checksum list are there, there is nothing heatlog could install, so it
+/// is not offered yet.
+fn ready(release: &GhRelease) -> bool {
+    APP_FILES
+        .iter()
+        .chain([&CHECKSUMS])
+        .all(|name| release.assets.iter().any(|asset| asset.name == *name))
 }
 
 fn describe(release: GhRelease) -> Available {
@@ -126,7 +136,6 @@ fn describe(release: GhRelease) -> Available {
             .find(|asset| asset.name == CHECKSUMS)
             .map(|asset| asset.browser_download_url.clone()),
         notes: release.body.clone(),
-        page_url: release.html_url,
     }
 }
 
@@ -483,19 +492,26 @@ mod tests {
 
     /// The releases GitHub would return, newest first, as it sorts them.
     fn releases() -> Vec<GhRelease> {
+        let built = r#"[{"name":"heatlog-gui.exe","browser_download_url":"u"},
+                        {"name":"heatlog.exe","browser_download_url":"u"},
+                        {"name":"SHA256SUMS.txt","browser_download_url":"u"}]"#;
         serde_json::from_str(
-            r#"[
+            &r#"[
               {"tag_name":"v0.5.0","html_url":"h/5","draft":true,"prerelease":false,
-               "body":"unfinished","assets":[]},
+               "body":"unfinished","assets":BUILT},
+              {"tag_name":"v0.4.2","html_url":"h/42","draft":false,"prerelease":false,
+               "body":"published, still building","assets":[
+                 {"name":"heatlog-gui.exe","browser_download_url":"u"}]},
               {"tag_name":"v0.4.1-beta.1","html_url":"h/41b","draft":false,"prerelease":true,
-               "body":"beta notes","assets":[]},
+               "body":"beta notes","assets":BUILT},
               {"tag_name":"v0.4.0","html_url":"h/40","draft":false,"prerelease":false,
-               "body":"newest finished","assets":[]},
+               "body":"newest finished","assets":BUILT},
               {"tag_name":"v0.3.0","html_url":"h/30","draft":false,"prerelease":false,
-               "body":"middle","assets":[]},
+               "body":"middle","assets":BUILT},
               {"tag_name":"v0.2.0","html_url":"h/20","draft":false,"prerelease":false,
-               "body":"old","assets":[]}
-            ]"#,
+               "body":"old","assets":BUILT}
+            ]"#
+            .replace("BUILT", built),
         )
         .unwrap()
     }
@@ -510,6 +526,10 @@ mod tests {
         // With pre-releases allowed, the newest of those wins instead.
         let picked = pick(releases(), true, "0.2.0").unwrap();
         assert_eq!(picked.tag_name, "v0.4.1-beta.1");
+
+        // A release whose files are still being built is not offered:
+        // 0.4.2 is newer, but has only one of its files so far.
+        assert_eq!(pick(releases(), false, "0.3.0").unwrap().tag_name, "v0.4.0");
 
         // A draft is never offered, however new it is.
         assert!(pick(releases(), true, "0.4.1-beta.1").is_none());

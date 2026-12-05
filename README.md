@@ -335,7 +335,9 @@ A one-hour session is roughly 2 MB.
 ## Updates
 
 On start-up the app asks GitHub whether a newer release exists. If several
-have come out since, it offers the newest one, not the next one in line.
+have come out since, it offers the newest one, not the next one in line. A
+release is only offered once all of its files have been built and attached,
+which takes a few minutes after it first appears on GitHub.
 The version line at the bottom of the sidebar says how that went: up to
 date, an update available, or that the check could not reach GitHub.
 GitHub allows 60 of these requests an hour from one internet connection,
