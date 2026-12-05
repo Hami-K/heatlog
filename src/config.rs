@@ -38,6 +38,8 @@ pub struct Config {
     /// Keep using PawnIO even when heatlog itself has had no release for
     /// over a year and so is probably unmaintained.
     pub pawnio_if_heatlog_unmaintained: bool,
+    /// The app's colours: "system" follows Windows, or "light" / "dark".
+    pub theme: String,
 }
 
 impl Default for Config {
@@ -54,6 +56,7 @@ impl Default for Config {
             temp_source: "auto".to_string(),
             pawnio_safety_check: true,
             pawnio_if_heatlog_unmaintained: false,
+            theme: "system".to_string(),
         }
     }
 }
@@ -125,6 +128,10 @@ pawnio_safety_check = true
 # over a year, because an unmaintained app cannot promise a kernel driver
 # is still safe. Set this to true to keep using it anyway.
 pawnio_if_heatlog_unmaintained = false
+
+# The desktop app's colours: "system" follows Windows' light or dark
+# setting as it changes, or pin "light" or "dark".
+theme = "system"
 "#;
 
 /// The version that last ran. Kept beside the config rather than in it:
