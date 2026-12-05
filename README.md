@@ -346,6 +346,12 @@ faster while the window has focus (to let numbers glide), and not at all
 while it is minimised. Resting the mouse pointer on a chart costs about 7%
 of a core while it sits there, because the readout follows the pointer.
 
+Moving the pointer across the window redraws it, and the frame rate is
+capped at 60 per second: measured at about 25% of an integrated GPU while
+the cursor keeps moving, and nothing once it stops. Before the cap the
+window drew one frame per mouse event, with no upper bound, which reached
+70-80% of the same GPU.
+
 Recording which programs are busy is the one expensive thing heatlog can
 do: asking Windows about every process costs around 4% of a core each time,
 so heatlog does it every few seconds rather than every second, which is

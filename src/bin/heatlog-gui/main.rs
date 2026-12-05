@@ -56,6 +56,11 @@ pub fn temp_frac(celsius: f64) -> f32 {
     ((celsius - 30.0) / 65.0) as f32
 }
 
+/// Frames per second the window will not exceed. A monitor's numbers
+/// change once a second; 60 is for the pointer readouts feeling smooth,
+/// not for the data.
+const MAX_FPS: u64 = 60;
+
 fn main() -> Result<(), eframe::Error> {
     // Left behind by an in-app update: Windows cannot delete a running
     // program, so the previous version is removed on the next start.
@@ -67,7 +72,8 @@ fn main() -> Result<(), eframe::Error> {
             .with_min_inner_size([760.0, 520.0])
             .with_icon(app_icon()),
         // A dashboard redraws a few times a second, so waiting for the
-        // display's refresh buys nothing and some drivers burn CPU doing it.
+        // display's refresh buys nothing and some drivers burn CPU doing
+        // it. The frame cap in `update` is what bounds the rate instead.
         vsync: false,
         ..Default::default()
     };
@@ -266,6 +272,8 @@ pub struct App {
     notes_rx: Option<Receiver<Vec<(String, String)>>>,
     /// Which app winget is installing right now, if any.
     pub installing: Option<&'static str>,
+    /// When the last frame started, for the frame cap.
+    last_frame: Instant,
     /// When the temperature sources were last looked for, so the setup
     /// page can re-scan on a timer without doing it every frame.
     last_probe: Instant,
@@ -313,6 +321,7 @@ impl App {
             }),
             notes_rx,
             installing: None,
+            last_frame: Instant::now(),
             last_probe: Instant::now(),
             install_error: None,
             install_rx: None,
@@ -348,6 +357,24 @@ impl App {
         std::thread::spawn(move || {
             let _ = tx.send(pages::winget(action, id));
         });
+    }
+
+    /// Holds the frame rate to [`MAX_FPS`].
+    ///
+    /// egui draws a frame for every input event, and a mouse sends
+    /// hundreds a second while it moves. With no vsync and no cap, the
+    /// window redrew that often: moving the cursor across heatlog
+    /// measured 70-80% of an integrated GPU, for a dashboard whose
+    /// numbers change once a second. Sleeping out the rest of the frame
+    /// costs nothing when idle, because egui only calls this when there
+    /// is something to draw.
+    fn pace_frame(&mut self) {
+        let frame = Duration::from_micros(1_000_000 / MAX_FPS);
+        let since = self.last_frame.elapsed();
+        if since < frame {
+            std::thread::sleep(frame - since);
+        }
+        self.last_frame = Instant::now();
     }
 
     pub fn set_status(&mut self, text: &str) {
@@ -552,6 +579,7 @@ impl App {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.pace_frame();
         self.drain_events(ctx);
         self.recordings.drain();
         if let Ok(found) = self.update_rx.try_recv() {
