@@ -87,6 +87,12 @@ fn fan_speed_text(rpm: Option<u32>, source: Option<&str>) -> String {
         (None, Some("LibreHardwareMonitor")) => {
             "not reported by LibreHardwareMonitor on this laptop - try HWiNFO".to_string()
         }
+        // PawnIO reads temperature registers; its official modules have
+        // nothing for laptop fans, so naming it here only suggests it
+        // failed at a job it was never doing.
+        (None, Some("PawnIO")) => {
+            "not available through PawnIO - HWiNFO or LibreHardwareMonitor reads fans".to_string()
+        }
         (None, Some(source)) => format!("not reported by {source}"),
         (None, None) => "unavailable - see Settings".to_string(),
     }
