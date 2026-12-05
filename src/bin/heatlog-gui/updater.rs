@@ -223,6 +223,204 @@ pub fn spawn_notes(from: &str, ctx: &egui::Context) -> Receiver<Vec<(String, Str
 
 /// Shown once, on the first start after an update actually installed.
 /// Returns true when the user dismisses it.
+/// One run of text in a line of release notes.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Span {
+    Text(String),
+    Bold(String),
+    Code(String),
+    Link { text: String, url: String },
+}
+
+/// One line of release notes, already classified.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Block {
+    Heading(Vec<Span>),
+    Bullet(Vec<Span>),
+    Para(Vec<Span>),
+    Gap,
+}
+
+/// Turns GitHub's Markdown into something that can be drawn.
+///
+/// Release notes are written by this project, so this handles the few
+/// shapes they use - headings, bullets, bold, inline code and links -
+/// rather than pretending to be a Markdown implementation. Anything it
+/// does not recognise is shown as the plain text it is, which is still
+/// readable; the old dialog printed the asterisks and dashes raw.
+pub fn parse_notes(markdown: &str) -> Vec<Block> {
+    let mut blocks = Vec::new();
+    for line in markdown.lines() {
+        let line = line.trim_end();
+        let trimmed = line.trim_start();
+        if trimmed.is_empty() {
+            // Never start with a gap, and never two in a row.
+            if matches!(blocks.last(), Some(Block::Gap) | None) {
+                continue;
+            }
+            blocks.push(Block::Gap);
+        } else if let Some(rest) = trimmed.strip_prefix("### ") {
+            blocks.push(Block::Heading(spans(rest)));
+        } else if let Some(rest) = trimmed.strip_prefix("## ") {
+            blocks.push(Block::Heading(spans(rest)));
+        } else if let Some(rest) = trimmed.strip_prefix("# ") {
+            blocks.push(Block::Heading(spans(rest)));
+        } else if let Some(rest) = trimmed
+            .strip_prefix("- ")
+            .or_else(|| trimmed.strip_prefix("* "))
+        {
+            blocks.push(Block::Bullet(spans(rest)));
+        } else {
+            blocks.push(Block::Para(spans(trimmed)));
+        }
+    }
+    while matches!(blocks.last(), Some(Block::Gap)) {
+        blocks.pop();
+    }
+    blocks
+}
+
+/// Splits one line into bold, code, link and plain runs.
+fn spans(line: &str) -> Vec<Span> {
+    let mut spans = Vec::new();
+    let mut plain = String::new();
+    let mut rest = line;
+    while !rest.is_empty() {
+        let taken = if let Some(span) = take_wrapped(rest, "**", Span::Bold) {
+            Some(span)
+        } else if let Some(span) = take_wrapped(rest, "`", Span::Code) {
+            Some(span)
+        } else {
+            take_link(rest)
+        };
+        match taken {
+            Some((span, left)) => {
+                if !plain.is_empty() {
+                    spans.push(Span::Text(std::mem::take(&mut plain)));
+                }
+                spans.push(span);
+                rest = left;
+            }
+            None => {
+                // Not a marker here: keep the character and move on, so
+                // a stray asterisk is shown rather than swallowed.
+                let mut chars = rest.chars();
+                if let Some(c) = chars.next() {
+                    plain.push(c);
+                }
+                rest = chars.as_str();
+            }
+        }
+    }
+    if !plain.is_empty() {
+        spans.push(Span::Text(plain));
+    }
+    spans
+}
+
+/// `**bold**` or `` `code` ``: text between two identical markers.
+fn take_wrapped<'a>(
+    rest: &'a str,
+    marker: &str,
+    make: fn(String) -> Span,
+) -> Option<(Span, &'a str)> {
+    let after = rest.strip_prefix(marker)?;
+    let end = after.find(marker)?;
+    if end == 0 {
+        return None;
+    }
+    Some((make(after[..end].to_string()), &after[end + marker.len()..]))
+}
+
+/// `[text](url)`.
+fn take_link(rest: &str) -> Option<(Span, &str)> {
+    let after = rest.strip_prefix('[')?;
+    let close = after.find("](")?;
+    let tail = &after[close + 2..];
+    let end = tail.find(')')?;
+    Some((
+        Span::Link {
+            text: after[..close].to_string(),
+            url: tail[..end].to_string(),
+        },
+        &tail[end + 1..],
+    ))
+}
+
+/// The notes as the app should show them: without the paragraph telling
+/// the reader to download and run the installer. They are reading this
+/// *because* the update already installed itself.
+fn notes_for_app(markdown: &str) -> Vec<Block> {
+    let mut blocks: Vec<Block> = parse_notes(markdown)
+        .into_iter()
+        .filter(|block| match block {
+            Block::Para(spans) | Block::Bullet(spans) => !is_install_advice(spans),
+            _ => true,
+        })
+        .collect();
+    // Dropping the first paragraph can leave the notes starting with a
+    // blank.
+    while matches!(blocks.first(), Some(Block::Gap)) {
+        blocks.remove(0);
+    }
+    blocks
+}
+
+fn is_install_advice(spans: &[Span]) -> bool {
+    let text = plain_text(spans).to_ascii_lowercase();
+    text.contains("heatlog-setup.exe") || text.contains("update prompt inside the app")
+}
+
+fn plain_text(spans: &[Span]) -> String {
+    spans
+        .iter()
+        .map(|span| match span {
+            Span::Text(t) | Span::Bold(t) | Span::Code(t) => t.as_str(),
+            Span::Link { text, .. } => text.as_str(),
+        })
+        .collect()
+}
+
+/// Draws one parsed line.
+fn draw_block(ui: &mut egui::Ui, block: &Block) {
+    match block {
+        Block::Gap => ui.add_space(8.0),
+        Block::Heading(spans) => {
+            ui.add_space(8.0);
+            draw_line(ui, spans, 17.0, true, 0.0);
+        }
+        Block::Bullet(spans) => draw_line(ui, spans, 15.0, false, 14.0),
+        Block::Para(spans) => draw_line(ui, spans, 15.0, false, 0.0),
+    }
+}
+
+fn draw_line(ui: &mut egui::Ui, spans: &[Span], size: f32, heading: bool, indent: f32) {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        if indent > 0.0 {
+            ui.add_space(indent);
+            ui.label(RichText::new("•  ").size(size));
+        }
+        for span in spans {
+            match span {
+                Span::Text(text) => {
+                    let text = RichText::new(text).size(size);
+                    ui.label(if heading { text.strong() } else { text });
+                }
+                Span::Bold(text) => {
+                    ui.label(RichText::new(text).size(size).strong());
+                }
+                Span::Code(text) => {
+                    ui.label(RichText::new(text).size(size - 1.0).monospace());
+                }
+                Span::Link { text, url } => {
+                    ui.hyperlink_to(RichText::new(text).size(size), url);
+                }
+            }
+        }
+    });
+}
+
 pub fn whats_new_dialog(ctx: &egui::Context, whats_new: &WhatsNew) -> bool {
     dim(ctx, "whats-new-dim");
     let mut dismissed = false;
@@ -231,7 +429,7 @@ pub fn whats_new_dialog(ctx: &egui::Context, whats_new: &WhatsNew) -> bool {
         .resizable(false)
         .collapsible(false)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-        .default_width(460.0)
+        .default_width(720.0)
         .show(ctx, |ui| {
             ui.add_space(4.0);
             ui.label(
@@ -248,8 +446,21 @@ pub fn whats_new_dialog(ctx: &egui::Context, whats_new: &WhatsNew) -> bool {
                     .small(),
             );
             ui.add_space(8.0);
+            // Half the window, never so tall that the title and the
+            // buttons fall off the bottom - which is what a fixed height
+            // did on a smaller window or a scaled display.
+            let max_notes = (ctx.screen_rect().height() * 0.5).clamp(200.0, 560.0);
+            // egui's default scrollbar floats and only appears on hover,
+            // which makes a cut-off paragraph look like a bug rather
+            // than like something to scroll.
+            ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
             egui::ScrollArea::vertical()
-                .max_height(300.0)
+                .max_height(max_notes)
+                .auto_shrink([false, true])
+                // Always show the bar: the notes are usually taller than
+                // the dialog, and a cut-off sentence with no scrollbar
+                // reads like a bug.
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
                 .show(ui, |ui| {
                     if whats_new.notes.is_empty() {
                         ui.label(
@@ -258,14 +469,16 @@ pub fn whats_new_dialog(ctx: &egui::Context, whats_new: &WhatsNew) -> bool {
                         );
                     }
                     for (tag, body) in &whats_new.notes {
-                        ui.label(RichText::new(tag).strong().size(14.0));
-                        ui.add_space(2.0);
-                        ui.label(if body.is_empty() {
-                            "No notes were written for this release."
+                        ui.label(RichText::new(tag).strong().size(18.0).color(ACCENT));
+                        ui.add_space(4.0);
+                        if body.is_empty() {
+                            ui.label("No notes were written for this release.");
                         } else {
-                            body
-                        });
-                        ui.add_space(10.0);
+                            for block in notes_for_app(body) {
+                                draw_block(ui, &block);
+                            }
+                        }
+                        ui.add_space(14.0);
                     }
                 });
             ui.add_space(6.0);
@@ -290,4 +503,74 @@ fn dim(ctx: &egui::Context, id: &str) {
         egui::Id::new(id),
     ))
     .rect_filled(ctx.screen_rect(), 0.0, Color32::from_black_alpha(150));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn release_notes_are_read_as_text_not_printed_as_markdown() {
+        let notes = "## Heading\n\n- A **bold** bullet\n- With `code` and [a link](https://x.y)\n\nPlain line.";
+        let blocks = parse_notes(notes);
+
+        assert_eq!(blocks.len(), 6, "{blocks:?}");
+        assert!(matches!(blocks[0], Block::Heading(_)));
+        assert!(matches!(blocks[1], Block::Gap));
+
+        let Block::Bullet(spans) = &blocks[2] else {
+            panic!("{:?}", blocks[2]);
+        };
+        assert_eq!(
+            spans,
+            &[
+                Span::Text("A ".into()),
+                Span::Bold("bold".into()),
+                Span::Text(" bullet".into()),
+            ]
+        );
+
+        let Block::Bullet(spans) = &blocks[3] else {
+            panic!("{:?}", blocks[3]);
+        };
+        assert_eq!(spans[1], Span::Code("code".into()));
+        assert_eq!(
+            spans[3],
+            Span::Link {
+                text: "a link".into(),
+                url: "https://x.y".into()
+            }
+        );
+        assert!(matches!(blocks[5], Block::Para(_)));
+    }
+
+    #[test]
+    fn the_download_instructions_are_left_on_the_download_page() {
+        let notes = "Download heatlog-setup.exe below and run it. If you already have heatlog, \
+                     use the update prompt inside the app.\n\n**A fix**\n\nIt is fixed.";
+        let blocks = notes_for_app(notes);
+        let text: Vec<String> = blocks
+            .iter()
+            .filter_map(|b| match b {
+                Block::Para(spans) | Block::Bullet(spans) | Block::Heading(spans) => {
+                    Some(plain_text(spans))
+                }
+                Block::Gap => None,
+            })
+            .collect();
+        assert_eq!(text, vec!["A fix".to_string(), "It is fixed.".to_string()]);
+        // The notes must not start with the blank the removal left.
+        assert!(!matches!(blocks.first(), Some(Block::Gap)));
+    }
+
+    #[test]
+    fn a_stray_marker_is_shown_rather_than_eaten() {
+        // 2 * 3 is not the start of bold, and an unclosed backtick is
+        // just a backtick.
+        let blocks = parse_notes("2 * 3 = 6 and `unclosed");
+        let Block::Para(spans) = &blocks[0] else {
+            panic!("{blocks:?}");
+        };
+        assert_eq!(spans, &[Span::Text("2 * 3 = 6 and `unclosed".into())]);
+    }
 }
