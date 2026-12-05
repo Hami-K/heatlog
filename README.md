@@ -247,9 +247,25 @@ JSON object per sample, so a crash or kill loses at most the last sample.
 
 When a recording contains slow moments, the report suggests what might
 explain them: heat, a power limit, the cooling system already at its limit,
-a background program that was busy at the time, or memory running out.
-These are read off the recording, so they are labelled as possibilities
-rather than findings.
+a background program that was busy at the time, memory running out, or the
+machine simply not being allowed to go fast. These are read off the
+recording, so they are labelled as possibilities rather than findings.
+
+**Battery and power mode.** heatlog records, with every sample, whether the
+machine is on mains or battery and which Windows power mode is in force, so
+a report can tell "it was hot" from "it was unplugged". A laptop on battery
+gives its processor and graphics far less power, and a mode like *Best power
+efficiency* holds the processor back on purpose - neither shows up in a
+temperature. Reports name both, say when the charger came out part-way
+through a session, and never blame *Balanced*, which is a normal setting.
+
+**Background jobs, by name.** Windows Update, Microsoft Defender scans,
+Search indexing, Store downloads and sync clients like OneDrive, Dropbox,
+Google Drive and iCloud are recognised by their program names, so a report
+says "Windows Update was installing updates" rather than "TiWorker.exe was
+busy", and says what to do about it. Because a sync client stutters a game
+through the disk as much as the processor, a job heatlog can name is
+mentioned at a lower threshold than an unknown one.
 
 To name a background program, heatlog records the busiest few processes
 every few seconds. That means program names are written into the recording
@@ -351,6 +367,13 @@ register every second; the shipped build does that once every ten samples
 instead, because only the package reading is recorded, so its cost sits
 below the 2.1% measured here.
 
+Reading the power source and Windows power mode costs nothing measurable:
+measured against the previous release on the same machine, back to back, the
+difference was smaller than the variation between repeated runs.
+
+All of these figures were measured plugged in. The same work on battery is a
+larger share of one core, because the processor itself is running slower.
+
 The WMI provider process that serves the performance-counter queries
 (WmiPrvSE) showed no measurable CPU increase.
 
@@ -372,9 +395,13 @@ The WMI provider process that serves the performance-counter queries
   Intel, Tctl on AMD), otherwise LibreHardwareMonitor's web server or
   HWiNFO's shared memory, as described above. Fans always come from one of
   the apps. Degraded to "unavailable" rather than guessed.
+- **Power source and mode** - `GetSystemPowerStatus` for mains or battery,
+  and the Windows power mode (`PowerGetEffectiveOverlayScheme`, falling back
+  to the active power plan), recorded with every sample so a report can see
+  a charger come out mid-session.
 - **Possible causes** - the busiest processes during a session's slow
-  moments, combined with what the driver reported, turned into plain
-  suggestions. Process names never leave the PC.
+  moments, what the driver reported, and how the machine was being powered,
+  turned into plain suggestions. Process names never leave the PC.
 - **Reports** - averages, peaks with timestamps, and consecutive throttled
   samples grouped into episodes per reason. CPU throttling is a clearly
   labelled estimate (sustained high load with clocks well below the session's
