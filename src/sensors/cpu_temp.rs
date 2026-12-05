@@ -47,6 +47,11 @@ impl Reading {
 pub trait CpuTempSource {
     fn label(&self) -> &'static str;
     fn read(&mut self) -> Result<Reading>;
+    /// The temperature at which the CPU starts slowing itself down, when
+    /// the source can read it off the CPU rather than guess.
+    fn throttle_c(&self) -> Option<u32> {
+        None
+    }
 }
 
 /// Returns the first source that produces a plausible reading right now.

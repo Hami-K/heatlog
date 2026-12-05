@@ -83,6 +83,12 @@ impl Sensors {
         self.temp_source.as_ref().map(|s| s.label())
     }
 
+    /// Where the CPU starts slowing itself down, when the temperature
+    /// source knows it.
+    pub fn cpu_throttle_c(&self) -> Option<u32> {
+        self.temp_source.as_ref().and_then(|s| s.throttle_c())
+    }
+
     /// Looks for a temperature source again, after the user has started or
     /// configured one.
     pub fn reprobe_temp(&mut self, cfg: &Config) {

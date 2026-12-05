@@ -327,6 +327,15 @@ impl CpuTempSource for PawnIoTemp {
         "PawnIO"
     }
 
+    /// Intel's TjMax, from the same register the readings are measured
+    /// against. AMD publishes no equivalent through the official module.
+    fn throttle_c(&self) -> Option<u32> {
+        match self.kind {
+            Kind::Intel { tjmax, .. } => Some(tjmax),
+            Kind::Amd => None,
+        }
+    }
+
     /// Temperature only: the official modules have nothing for a laptop's
     /// fans, so fan speeds still come from HWiNFO or
     /// LibreHardwareMonitor.
