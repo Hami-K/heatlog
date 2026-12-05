@@ -229,6 +229,22 @@ fn snapshot() -> Result<()> {
     std::thread::sleep(sensors::cpu::MIN_SAMPLE_GAP);
     print_cpu(&cpu.read());
 
+    if let Some(power) = sensors::power::read() {
+        let source = match power.on_battery {
+            true => "battery",
+            false => "plugged in",
+        };
+        let charge = power
+            .battery_pct
+            .map(|pct| format!(" ({pct}%)"))
+            .unwrap_or_default();
+        let mode = power
+            .mode
+            .map(|mode| format!(", Windows power mode: {mode}"))
+            .unwrap_or_default();
+        println!("Power:        {source}{charge}{mode}");
+    }
+
     let cfg = config::load_or_create()?;
     // One-shot command, so the driver-safety check runs here and now
     // rather than in the background: snapshot is what someone runs to

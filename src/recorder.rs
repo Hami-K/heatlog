@@ -118,6 +118,9 @@ impl Sensors {
             .as_mut()
             .map(|watch| watch.top(5))
             .unwrap_or_default();
+        // Two unprivileged calls, and the only way a report can tell
+        // "slow because it is on battery" from "slow because it is hot".
+        let power = crate::sensors::power::read();
         Sample::new(
             Utc::now(),
             cpu_snap,
@@ -125,6 +128,7 @@ impl Sensors {
             gpu2_snap,
             reading,
             top_procs,
+            power,
         )
     }
 

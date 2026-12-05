@@ -388,6 +388,25 @@ fn technical_ui(ui: &mut egui::Ui, s: &Summary) {
                     ui.label(RichText::new(note).weak());
                 }
             }
+            if let Some(power) = &s.power {
+                ui.add_space(8.0);
+                ui.label(RichText::new("Power").strong());
+                egui::Grid::new("power-tech").striped(true).show(ui, |ui| {
+                    ui.label("Source");
+                    ui.label(report::power_source_line(power));
+                    ui.end_row();
+                    if let Some(mode) = power.mode() {
+                        ui.label("Windows mode");
+                        ui.label(mode);
+                        ui.end_row();
+                    }
+                    for (at, mode) in &power.mode_changes {
+                        ui.label("Mode changed");
+                        ui.label(format!("{mode} at {}", fmt_time(*at)));
+                        ui.end_row();
+                    }
+                });
+            }
             if let Some(t) = &s.cpu.throttle {
                 ui.label(format!(
                     "Estimated clock drops under load: {} episode(s), {} total \

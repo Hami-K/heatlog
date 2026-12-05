@@ -36,6 +36,42 @@ pub struct Summary {
     pub ram_total_mib: Option<u64>,
     pub fan_rpm: Option<Series>,
     pub cooling: Cooling,
+    /// Battery or mains, and Windows' power mode, including any change
+    /// part-way through. None for sessions recorded before heatlog read
+    /// this, or on a machine that would not say.
+    pub power: Option<PowerSummary>,
+}
+
+/// What the machine was running on during a session, and whether that
+/// changed while it ran.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PowerSummary {
+    /// Seconds of the session spent on battery.
+    pub on_battery_secs: u64,
+    /// Seconds with a power reading at all, so the figure above has
+    /// something to be a share of.
+    pub measured_secs: u64,
+    /// Power modes seen, in the order they first appeared.
+    pub modes: Vec<String>,
+    /// Each change of power source: seconds into the session, and
+    /// whether it moved onto battery.
+    pub source_changes: Vec<(u64, bool)>,
+    /// Each change of power mode: seconds into the session, and the new
+    /// mode's name.
+    pub mode_changes: Vec<(u64, String)>,
+}
+
+impl PowerSummary {
+    /// True when the machine was on battery for the whole session.
+    pub fn always_on_battery(&self) -> bool {
+        self.measured_secs > 0 && self.on_battery_secs == self.measured_secs
+    }
+
+    /// The mode in force for most of the session: the first one seen,
+    /// which is also the only one unless it changed.
+    pub fn mode(&self) -> Option<&str> {
+        self.modes.first().map(String::as_str)
+    }
 }
 
 /// What the fans were doing while the hardware throttled, which is the
@@ -137,7 +173,43 @@ pub fn analyze(session: &Session) -> Result<Summary> {
                 .filter_map(|(s, &t)| s.fastest_fan().map(|rpm| (t, f64::from(rpm)))),
         ),
         cooling: cooling_verdict(samples),
+        power: analyze_power(samples, &offsets, interval),
     })
+}
+
+/// Walks the samples' power readings, counting battery time and noting
+/// every change, so a report can say "it was unplugged half-way through"
+/// rather than just "on battery".
+fn analyze_power(samples: &[Sample], offsets: &[u64], interval: u64) -> Option<PowerSummary> {
+    let mut summary = PowerSummary::default();
+    let mut last: Option<(bool, Option<String>)> = None;
+    for (sample, &at) in samples.iter().zip(offsets) {
+        let Some(power) = &sample.power else { continue };
+        summary.measured_secs += interval;
+        if power.on_battery {
+            summary.on_battery_secs += interval;
+        }
+        if let Some(mode) = &power.mode {
+            if !summary.modes.iter().any(|seen| seen == mode) {
+                summary.modes.push(mode.clone());
+            }
+        }
+        match &last {
+            None => {}
+            Some((was_on_battery, was_mode)) => {
+                if *was_on_battery != power.on_battery {
+                    summary.source_changes.push((at, power.on_battery));
+                }
+                if was_mode.as_deref() != power.mode.as_deref() {
+                    if let Some(mode) = &power.mode {
+                        summary.mode_changes.push((at, mode.clone()));
+                    }
+                }
+            }
+        }
+        last = Some((power.on_battery, power.mode.clone()));
+    }
+    (summary.measured_secs > 0).then_some(summary)
 }
 
 fn analyze_gpu(samples: &[Sample], offsets: &[u64], interval: u64) -> Option<GpuSummary> {
@@ -600,8 +672,53 @@ pub fn print(s: &Summary) {
         }
     }
 
+    if let Some(power) = &s.power {
+        println!();
+        println!("POWER");
+        println!("  Source       {}", power_source_line(power));
+        if let Some(mode) = power.mode() {
+            let changes: Vec<String> = power
+                .mode_changes
+                .iter()
+                .map(|(at, mode)| format!("{mode} at {}", fmt_time(*at)))
+                .collect();
+            match changes.is_empty() {
+                true => println!("  Windows mode {mode}"),
+                false => println!("  Windows mode {mode}, then {}", changes.join(", ")),
+            }
+        }
+    }
+
     println!();
     println!("RAM  peak {} MiB", s.ram_peak_mib);
+}
+
+/// "mains", "battery", or the mixture with the moment it changed.
+pub fn power_source_line(power: &PowerSummary) -> String {
+    if power.source_changes.is_empty() {
+        return match power.on_battery_secs > 0 {
+            true => "battery".to_string(),
+            false => "plugged in".to_string(),
+        };
+    }
+    let changes: Vec<String> = power
+        .source_changes
+        .iter()
+        .map(|(at, to_battery)| {
+            let what = if *to_battery {
+                "unplugged"
+            } else {
+                "plugged in"
+            };
+            format!("{what} at {}", fmt_time(*at))
+        })
+        .collect();
+    format!(
+        "on battery for {} of {} ({})",
+        fmt_time(power.on_battery_secs),
+        fmt_time(power.measured_secs),
+        changes.join(", ")
+    )
 }
 
 /// Prints what might explain the session's slow moments. Always labelled:
@@ -665,6 +782,7 @@ mod tests {
             ram_used_mib: 12_000 + i as u64,
             fans: Vec::new(),
             top_procs: Vec::new(),
+            power: None,
         }
     }
 
@@ -838,6 +956,7 @@ mod tests {
             ram_total_mib: None,
             fan_rpm: None,
             cooling: Cooling::Unknown,
+            power: None,
         }
     }
 
@@ -892,6 +1011,7 @@ mod tests {
             ram_total_mib: None,
             fan_rpm: None,
             cooling: Cooling::Unknown,
+            power: None,
         };
         let (class, text) = verdict(&summary);
         assert_eq!(class, "bad");

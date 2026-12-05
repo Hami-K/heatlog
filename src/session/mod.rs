@@ -10,6 +10,7 @@ pub use crate::sensors::cpu::CpuSample;
 use crate::sensors::cpu::CpuSnapshot;
 pub use crate::sensors::cpu_temp::{Fan, Reading};
 pub use crate::sensors::gpu::GpuSample;
+pub use crate::sensors::power::PowerSample;
 pub use crate::sensors::processes::ProcSample;
 
 /// First line of every session file; per-sample lines follow.
@@ -53,6 +54,11 @@ pub struct Sample {
     pub fans: Vec<Fan>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub top_procs: Vec<ProcSample>,
+    /// Battery or mains, and Windows' power mode. A laptop on battery,
+    /// or in an efficiency mode, is slow for a reason no temperature
+    /// shows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub power: Option<PowerSample>,
 }
 
 impl Sample {
@@ -67,6 +73,7 @@ impl Sample {
         gpu2: Option<GpuSample>,
         reading: Reading,
         top_procs: Vec<ProcSample>,
+        power: Option<PowerSample>,
     ) -> Self {
         Self {
             t_ms: at.timestamp_millis(),
@@ -77,6 +84,7 @@ impl Sample {
             cpu_temp_c: reading.cpu_temp_c,
             fans: reading.fans,
             top_procs,
+            power,
         }
     }
 }
@@ -322,6 +330,7 @@ mod tests {
             ram_used_mib: 1,
             fans: Vec::new(),
             top_procs: Vec::new(),
+            power: None,
         })
         .unwrap()
     }

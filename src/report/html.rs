@@ -289,6 +289,28 @@ fn technical(s: &Summary) -> String {
             let _ = write!(out, "<p>{note}</p>");
         }
     }
+    if let Some(power) = &s.power {
+        let mode = match power.mode() {
+            Some(mode) => format!("<tr><th>Windows power mode</th><td>{mode}</td></tr>"),
+            None => String::new(),
+        };
+        let changes = power
+            .mode_changes
+            .iter()
+            .map(|(at, mode)| {
+                format!(
+                    "<tr><th>Mode changed</th><td>{} at {}</td></tr>",
+                    mode,
+                    report::fmt_time(*at)
+                )
+            })
+            .collect::<String>();
+        let _ = write!(
+            out,
+            "<h2>Power</h2><table><tr><th>Source</th><td>{}</td></tr>{mode}{changes}</table>",
+            report::power_source_line(power)
+        );
+    }
     let _ = write!(out, "<p>RAM peak: {} MiB</p>", s.ram_peak_mib);
     out
 }
