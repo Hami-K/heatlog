@@ -336,6 +336,11 @@ A one-hour session is roughly 2 MB.
 
 On start-up the app asks GitHub whether a newer release exists. If several
 have come out since, it offers the newest one, not the next one in line.
+The version line at the bottom of the sidebar says how that went: up to
+date, an update available, or that the check could not reach GitHub.
+GitHub allows 60 of these requests an hour from one internet connection,
+so starting heatlog many times in an hour can use them up; the check works
+again once the hour has passed.
 
 The update happens inside heatlog: a dialog downloads that release's
 program files, checks each one against the SHA-256 published in the same

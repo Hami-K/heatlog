@@ -205,7 +205,7 @@ pub struct App {
     pub confirm_delete: Option<std::path::PathBuf>,
     pub confirm_delete_all: bool,
     pub update: Option<heatlog::update::Available>,
-    update_rx: Receiver<Option<heatlog::update::Available>>,
+    update_rx: Receiver<Result<Option<heatlog::update::Available>, String>>,
     /// The in-app update, while it runs.
     install: Option<updater::Install>,
     whats_new: Option<updater::WhatsNew>,
@@ -231,8 +231,9 @@ pub struct App {
     /// The Recordings page's search box and filter chip.
     pub list_query: String,
     pub list_filter: recordings::Filter,
-    /// Whether the update check has answered, for "up to date".
-    update_checked: bool,
+    /// How the update check answered: None until it has, then whether
+    /// it reached GitHub. A failed check is not "up to date".
+    update_checked: Option<Result<(), String>>,
 }
 
 impl App {
@@ -281,7 +282,7 @@ impl App {
             theme,
             list_query: String::new(),
             list_filter: recordings::Filter::default(),
-            update_checked: false,
+            update_checked: None,
             status: (pruned > 0).then(|| Status::new(format!("Deleted {pruned} old recording(s)"))),
             info: None,
             latest: None,
@@ -556,9 +557,14 @@ impl eframe::App for App {
         self.pace_frame();
         self.drain_events(ctx);
         self.recordings.drain();
-        if let Ok(found) = self.update_rx.try_recv() {
-            self.update = found;
-            self.update_checked = true;
+        if let Ok(answer) = self.update_rx.try_recv() {
+            self.update_checked = Some(match answer {
+                Ok(found) => {
+                    self.update = found;
+                    Ok(())
+                }
+                Err(reason) => Err(reason),
+            });
         }
         if let Some(rx) = &self.notes_rx {
             if let Ok(notes) = rx.try_recv() {
@@ -880,16 +886,20 @@ impl App {
                 }
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                     let version = heatlog::update::current_version();
-                    let state = match (&self.update, self.update_checked) {
+                    let state = match (&self.update, &self.update_checked) {
                         (Some(_), _) => " · update available",
-                        (None, true) => " · up to date",
-                        (None, false) => "",
+                        (None, Some(Ok(()))) => " · up to date",
+                        (None, Some(Err(_))) => " · couldn't check for updates",
+                        (None, None) => "",
                     };
-                    ui.label(
+                    let version_label = ui.label(
                         RichText::new(format!("v{version}{state}"))
                             .font(theme::font::body(13.0))
                             .color(p.muted),
                     );
+                    if let Some(Err(reason)) = &self.update_checked {
+                        version_label.on_hover_text(reason);
+                    }
                     ui.add_space(6.0);
                     if let Some(choice) =
                         kit::segmented(ui, &theme::Choice::ALL, self.theme, ui.available_width())
@@ -1119,13 +1129,13 @@ fn nav_item(ui: &mut egui::Ui, selected: bool, item: &NavItem) -> bool {
 fn spawn_update_check(
     cfg: &heatlog::config::Config,
     ctx: egui::Context,
-) -> Receiver<Option<heatlog::update::Available>> {
+) -> Receiver<Result<Option<heatlog::update::Available>, String>> {
     let (tx, rx) = std::sync::mpsc::channel();
     if cfg.check_updates {
         let prereleases = cfg.include_prereleases;
         std::thread::spawn(move || {
-            let found = heatlog::update::check(prereleases).unwrap_or(None);
-            let _ = tx.send(found);
+            let answer = heatlog::update::check(prereleases).map_err(|e| format!("{e:#}"));
+            let _ = tx.send(answer);
             ctx.request_repaint();
         });
     }
