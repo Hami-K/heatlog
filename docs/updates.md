@@ -1,0 +1,37 @@
+# Updates
+
+[Back to the README](../README.md)
+
+On start-up the app asks GitHub whether a newer release exists. If several
+have come out since, it offers the newest one, not the next one in line. A
+release is only offered once all of its files have been built and attached,
+which takes a few minutes after it first appears on GitHub.
+The version line at the bottom of the sidebar says how that went: up to
+date, an update available, or that the check could not reach GitHub.
+GitHub allows 60 of these requests an hour from one internet connection,
+so starting heatlog many times in an hour can use them up; the check works
+again once the hour has passed.
+
+The update happens inside heatlog: a dialog downloads that release's
+program files, checks each one against the SHA-256 published in the same
+release, and replaces heatlog's own files in place. There is no installer,
+no setup wizard and no admin prompt, because everything lives under your
+own `%LOCALAPPDATA%`. A download that does not match its checksum, or that
+is not listed at all, is refused with an explanation rather than installed,
+and downloads only ever come from this project's own release URLs over
+HTTPS. If any step fails the previous files are put back, so heatlog always
+still launches. Windows cannot overwrite a running program, so the old one
+is renamed aside and deleted the next time heatlog starts.
+
+Updates never run while a recording is running, and the new files land at
+exactly the same paths under the same names, so taskbar and Start menu pins
+keep working. The release's `heatlog-setup.exe` is only for a first
+install.
+
+Those requests are the only time heatlog contacts the internet, and they
+send nothing but the request itself. Turn them off with the "Check GitHub
+for updates on start-up" checkbox in Settings, or `check_updates = false`
+in the config file. Pre-releases are ignored unless you opt in.
+
+After an update installs, the next start shows once what changed since the
+version you were on, combining the notes of every release you skipped.
