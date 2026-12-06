@@ -131,10 +131,6 @@ pub struct History {
     pub gpu2_util_pct: VecDeque<f64>,
     pub ram_gb: VecDeque<f64>,
     pub fan_rpm: VecDeque<f64>,
-    pub fps: VecDeque<f64>,
-    /// Each second's frame times, so the last minute's 1% low is worked
-    /// out from real frames rather than averaged averages.
-    pub fps_frames: VecDeque<Vec<(u16, u32)>>,
 }
 
 fn push(series: &mut VecDeque<f64>, value: f64) {
@@ -541,13 +537,6 @@ impl App {
                     }
                     if let Some(rpm) = sample.fastest_fan() {
                         push(&mut self.hist.fan_rpm, f64::from(rpm));
-                    }
-                    if let Some(fps) = &sample.fps {
-                        push(&mut self.hist.fps, f64::from(fps.fps));
-                        self.hist.fps_frames.push_back(fps.frame_hist.clone());
-                        if self.hist.fps_frames.len() > HISTORY {
-                            self.hist.fps_frames.pop_front();
-                        }
                     }
                     push(&mut self.hist.ram_gb, sample.ram_used_mib as f64 / 1024.0);
                     if let Some(rec) = &mut self.recording {

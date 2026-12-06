@@ -88,7 +88,10 @@ heatlog update            # check GitHub for a newer version
 - **FPS needs administrator.** Frame times come from Windows' event tracing
   through Intel's PresentMon, and Windows only lets administrators start a
   trace. heatlog downloads PresentMon (MIT licence) from Intel's GitHub the
-  first time, checked against a fixed checksum.
+  first time, checked against a fixed checksum. Only a game counts: one you
+  added in Settings, or the fullscreen program in front, and never an
+  overlay, launcher or part of Windows. FPS is shown in recordings and
+  reports, not on the Overview.
 - **GPU usage on non-NVIDIA GPUs** follows the right trend but can read
   higher than Task Manager.
 - **Dedicated AMD GPUs and AMD CPU temperatures** have never run on real

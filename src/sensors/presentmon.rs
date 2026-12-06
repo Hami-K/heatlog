@@ -33,9 +33,117 @@ const VERSION: &str = "2.6.0";
 const URL: &str =
     "https://github.com/GameTechDev/PresentMon/releases/download/v2.6.0/PresentMon-2.6.0-x64.exe";
 const SHA256: &str = "b2a706bc6ad475749e3b7e3409263aa1e6906d45bdcf993f6dbc0f660188f1af";
-/// Programs that present frames but are never the game: the desktop
-/// compositor, and heatlog's own window.
-const NOT_GAMES: [&str; 2] = ["dwm.exe", "heatlog-gui.exe"];
+/// Programs that present frames but are never the game: Windows' own
+/// shell, overlays, launchers, recorders and heatlog itself. Passed to
+/// PresentMon and checked again here, case-insensitively.
+const NOT_GAMES: &[&str] = &[
+    // Windows
+    "dwm.exe",
+    "explorer.exe",
+    "ShellExperienceHost.exe",
+    "StartMenuExperienceHost.exe",
+    "SearchHost.exe",
+    "TextInputHost.exe",
+    "ApplicationFrameHost.exe",
+    "LockApp.exe",
+    "GameBar.exe",
+    "GameBarFTServer.exe",
+    "msedgewebview2.exe",
+    // Overlays and recorders
+    "NVIDIA Overlay.exe",
+    "NVIDIA Share.exe",
+    "nvcontainer.exe",
+    "RadeonSoftware.exe",
+    "AMDRSServ.exe",
+    "gameoverlayui.exe",
+    "gameoverlayui64.exe",
+    "Discord.exe",
+    "RTSS.exe",
+    "MSIAfterburner.exe",
+    "obs64.exe",
+    // Launchers
+    "steam.exe",
+    "steamwebhelper.exe",
+    "EpicGamesLauncher.exe",
+    "EpicWebHelper.exe",
+    "Battle.net.exe",
+    "EADesktop.exe",
+    "upc.exe",
+    "UplayWebCore.exe",
+    "RiotClientServices.exe",
+    "RiotClientUx.exe",
+    "XboxPcApp.exe",
+    // heatlog
+    "heatlog-gui.exe",
+    "heatlog.exe",
+];
+
+fn not_a_game(app: &str) -> bool {
+    NOT_GAMES.iter().any(|n| n.eq_ignore_ascii_case(app))
+}
+
+/// Whose frames count, given each program's (name, process id, frames)
+/// this second: a configured game if one presented any, otherwise the
+/// program filling the screen in front, and never anything on
+/// [`NOT_GAMES`]. None rather than whichever program was busiest: an
+/// overlay or a launcher is not the game, however many frames it draws.
+fn pick<'a>(
+    apps: impl IntoIterator<Item = (&'a str, u32, usize)>,
+    games: &[String],
+    fullscreen_pid: Option<u32>,
+) -> Option<&'a str> {
+    let apps: Vec<_> = apps
+        .into_iter()
+        .filter(|(app, _, _)| !not_a_game(app))
+        .collect();
+    apps.iter()
+        .filter(|(app, _, _)| games.iter().any(|g| g.eq_ignore_ascii_case(app)))
+        .max_by_key(|(_, _, frames)| *frames)
+        .or_else(|| apps.iter().find(|(_, pid, _)| Some(*pid) == fullscreen_pid))
+        .map(|(app, _, _)| *app)
+}
+
+/// The process whose window is in front and covers its whole monitor:
+/// a game in fullscreen or borderless fullscreen.
+fn fullscreen_pid() -> Option<u32> {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId,
+    };
+    // SAFETY: read-only queries about the foreground window, with
+    // structs we own and initialise.
+    unsafe {
+        let window = GetForegroundWindow();
+        if window.is_invalid() {
+            return None;
+        }
+        let mut rect = RECT::default();
+        GetWindowRect(window, &mut rect).ok()?;
+        let mut monitor = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if !GetMonitorInfoW(
+            MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST),
+            &mut monitor,
+        )
+        .as_bool()
+        {
+            return None;
+        }
+        let m = monitor.rcMonitor;
+        if rect.left > m.left || rect.top > m.top || rect.right < m.right || rect.bottom < m.bottom
+        {
+            return None;
+        }
+        let mut pid = 0;
+        GetWindowThreadProcessId(window, Some(&mut pid));
+        (pid != 0).then_some(pid)
+    }
+}
 
 /// One second of frames from the busiest program.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -163,6 +271,7 @@ pub enum FpsState {
 
 struct Frame {
     app: String,
+    pid: u32,
     ms: f32,
 }
 
@@ -231,15 +340,26 @@ impl FpsWatch {
         matches!(self.child.try_wait(), Ok(None))
     }
 
-    /// The frames since the last call, from whichever program presented
-    /// the most of them: during a game, the game.
-    pub fn take(&mut self) -> Option<FpsSample> {
-        let mut by_app: BTreeMap<String, Vec<f32>> = BTreeMap::new();
+    /// The game's frames since the last call: one of `games`, or the
+    /// fullscreen program in front (see [`pick`]). None when no game
+    /// presented any.
+    pub fn take(&mut self, games: &[String]) -> Option<FpsSample> {
+        let mut by_app: BTreeMap<String, (u32, Vec<f32>)> = BTreeMap::new();
         while let Ok(frame) = self.frames.try_recv() {
-            by_app.entry(frame.app).or_default().push(frame.ms);
+            let entry = by_app.entry(frame.app).or_default();
+            entry.0 = frame.pid;
+            entry.1.push(frame.ms);
         }
-        let (app, times) = by_app.into_iter().max_by_key(|(_, t)| t.len())?;
-        sample(app, &times)
+        let chosen = pick(
+            by_app
+                .iter()
+                .map(|(app, (pid, times))| (app.as_str(), *pid, times.len())),
+            games,
+            fullscreen_pid(),
+        )?
+        .to_string();
+        let (_, times) = by_app.remove(&chosen)?;
+        sample(chosen, &times)
     }
 }
 
@@ -335,6 +455,7 @@ fn clean(raw: &[u8]) -> String {
 /// reordering between versions does not silently misread a column.
 struct Columns {
     app: usize,
+    pid: usize,
     ms: usize,
 }
 
@@ -347,6 +468,7 @@ impl Columns {
         let at = |want: &str| names.iter().position(|n| n == want);
         Some(Self {
             app: at("application")?,
+            pid: at("processid")?,
             ms: at("msbetweenpresents").or_else(|| at("frametime"))?,
         })
     }
@@ -355,9 +477,11 @@ impl Columns {
         let cells: Vec<&str> = line.split(',').collect();
         let ms: f32 = cells.get(self.ms)?.trim().parse().ok()?;
         let app = cells.get(self.app)?.trim();
+        let pid: u32 = cells.get(self.pid)?.trim().parse().ok()?;
         // The first frame of a program has no previous one to measure from.
         (ms > 0.0 && ms.is_finite() && !app.is_empty() && app != "<unknown>").then(|| Frame {
             app: app.to_string(),
+            pid,
             ms,
         })
     }
@@ -391,13 +515,38 @@ mod tests {
 
     #[test]
     fn a_header_in_utf16_or_with_a_byte_order_mark_still_reads() {
-        let utf16: Vec<u8> = "\u{feff}Application,msBetweenPresents\r\n"
+        let utf16: Vec<u8> = "\u{feff}Application,ProcessID,msBetweenPresents\r\n"
             .encode_utf16()
             .flat_map(u16::to_le_bytes)
             .collect();
         assert!(Columns::find(&clean(&utf16)).is_some());
-        let bom = b"\xEF\xBB\xBFApplication,msBetweenPresents\n";
+        let bom = b"\xEF\xBB\xBFApplication,ProcessID,msBetweenPresents\n";
         assert!(Columns::find(&clean(bom)).is_some());
+    }
+
+    #[test]
+    fn only_the_game_counts_never_an_overlay_or_launcher() {
+        let games = vec!["RainbowSix.exe".to_string()];
+        // The overlay draws more frames than the game, and is not it.
+        let busy = [
+            ("NVIDIA Overlay.exe", 10, 240),
+            ("RainbowSix.exe", 20, 144),
+            ("dwm.exe", 30, 300),
+        ];
+        assert_eq!(pick(busy, &games, None), Some("RainbowSix.exe"));
+        // Configured names match whatever case PresentMon reports.
+        assert_eq!(
+            pick([("rainbowsix.exe", 20, 144)], &games, None),
+            Some("rainbowsix.exe")
+        );
+        // No configured game: the fullscreen program in front counts...
+        let other = [("Discord.exe", 40, 60), ("Hades.exe", 50, 120)];
+        assert_eq!(pick(other, &[], Some(50)), Some("Hades.exe"));
+        // ...unless it is on the exclude list, whatever the case.
+        assert_eq!(pick([("Explorer.EXE", 60, 60)], &[], Some(60)), None);
+        // And nothing at all when no game is presenting: never the busiest.
+        assert_eq!(pick(other, &[], None), None);
+        assert_eq!(pick(other, &[], Some(99)), None);
     }
 
     #[test]

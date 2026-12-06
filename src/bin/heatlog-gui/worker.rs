@@ -191,6 +191,7 @@ fn run(ctx: egui::Context, cmds: Receiver<Cmd>, events: Sender<Event>) {
                     }
                     sensors.reprobe_temp(&cfg);
                     sensors.set_record_fps(cfg.record_fps);
+                    sensors.set_games(&cfg.games);
                     fetch_presentmon(&cfg);
                     temp_worked = false;
                     if hinted {
@@ -205,6 +206,7 @@ fn run(ctx: egui::Context, cmds: Receiver<Cmd>, events: Sender<Event>) {
                 }) => {
                     cfg.games = games;
                     cfg.interval_secs = interval_secs;
+                    sensors.set_games(&cfg.games);
                     send(info(&sensors, &cfg, &fps_error));
                 }
                 Err(TryRecvError::Empty) => break,

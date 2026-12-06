@@ -38,6 +38,9 @@ pub struct Sensors {
     /// PresentMon, while it runs: only ever when heatlog is elevated.
     fps: Option<FpsWatch>,
     record_fps: bool,
+    /// The configured games: the only programs, besides a fullscreen one in
+    /// front, whose frames count as FPS.
+    games: Vec<String>,
 }
 
 impl Sensors {
@@ -59,6 +62,7 @@ impl Sensors {
             ram_total_mib: first_read.ram_total_mib,
             fps: None,
             record_fps: cfg.record_fps,
+            games: cfg.games.clone(),
         };
         sensors.start_fps();
         sensors
@@ -84,6 +88,10 @@ impl Sensors {
         } else {
             self.fps = None;
         }
+    }
+
+    pub fn set_games(&mut self, games: &[String]) {
+        self.games = games.to_vec();
     }
 
     /// Whether frames per second are being read, and if not, why not.
@@ -180,7 +188,7 @@ impl Sensors {
             top_procs,
             power,
         );
-        sample.fps = self.fps.as_mut().and_then(FpsWatch::take);
+        sample.fps = self.fps.as_mut().and_then(|watch| watch.take(&self.games));
         sample
     }
 

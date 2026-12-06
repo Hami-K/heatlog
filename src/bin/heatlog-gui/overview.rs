@@ -646,23 +646,6 @@ fn metric_cards(ui: &mut Ui, app: &App) {
             ),
         });
     }
-    if let Some(fps) = &s.fps {
-        // The last minute's worst 1%, from every frame in it.
-        let low =
-            heatlog::sensors::presentmon::stats(app.hist.fps_frames.iter().map(Vec::as_slice))
-                .map(|st| format!(" · 1% low {:.0}", st.low1_fps))
-                .unwrap_or_default();
-        cards.push(Metric {
-            label: "FPS".to_string(),
-            value: format!(
-                "{:.0}",
-                app.smooth(|s| s.fps.as_ref().map_or(0.0, |f| f.fps))
-            ),
-            unit: "fps",
-            detail: format!("{}{low}", names::display_name(&fps.app)),
-            graph: Graph::Spark(&app.hist.fps, max_of(&app.hist.fps), p.green),
-        });
-    }
     if s.fastest_fan().is_some() {
         cards.push(Metric {
             label: "Fans".to_string(),
