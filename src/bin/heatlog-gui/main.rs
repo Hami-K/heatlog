@@ -4,6 +4,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod chart;
+mod compare;
 mod hold;
 mod kit;
 mod names;
@@ -248,6 +249,9 @@ pub struct App {
     pub hint: Option<String>,
     pub recordings: recordings::Recordings,
     pub view: Option<Box<view::Loaded>>,
+    /// Recordings ticked for comparison, while picking; then the two side by side.
+    pub picking: Option<Vec<PathBuf>>,
+    pub comparison: Option<Box<compare::Compared>>,
     pub settings: SettingsDraft,
     pub confirm_delete: Option<std::path::PathBuf>,
     pub confirm_delete_all: bool,
@@ -350,6 +354,8 @@ impl App {
             hint: None,
             recordings: recordings::Recordings::load(&cc.egui_ctx),
             view: None,
+            picking: None,
+            comparison: None,
         }
     }
 
@@ -787,6 +793,12 @@ impl App {
     }
 
     fn page_body(&mut self, ui: &mut egui::Ui) {
+        if let Some(c) = &mut self.comparison {
+            if compare::compare_view(ui, c) {
+                self.comparison = None;
+            }
+            return;
+        }
         if let Some(loaded) = &mut self.view {
             match view::session_view(ui, loaded) {
                 view::Action::None => {}
@@ -830,6 +842,8 @@ impl App {
             Nav::Page(page) => {
                 self.page = page;
                 self.view = None;
+                self.comparison = None;
+                self.picking = None;
                 // A question asked on one page is not left waiting on another.
                 self.confirm_delete = None;
                 self.confirm_delete_all = false;

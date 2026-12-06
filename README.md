@@ -65,6 +65,9 @@ temperatures, frame rate, verdict and an activity sparkline](docs/recordings-lig
    Settings and turn on **Auto-record** so it starts and stops by itself.
 3. Open the recording under **Recordings** afterwards: the verdict, the
    timeline with each slowdown marked, and what may have caused each one.
+   **Compare** puts two recordings side by side, e.g. before and after a
+   cooling pad: both verdicts, the numbers with the difference, and both
+   timelines on one chart.
 
 CPU temperature and FPS need heatlog to run as administrator; Settings can
 restart it that way, and heatlog never elevates on its own. Everything else

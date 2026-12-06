@@ -308,7 +308,23 @@ pub fn recordings(ui: &mut Ui, app: &mut App) {
                 app.confirm_delete_all = false;
             }
             ui.label(RichText::new(format!("Delete all {count}?")).color(p.text));
+        } else if let Some(picked) = &app.picking {
+            if kit::outline_button(ui, "Cancel").clicked() {
+                app.picking = None;
+            } else {
+                ui.label(
+                    RichText::new(format!("Pick two to compare ({} of 2)", picked.len()))
+                        .color(p.text),
+                );
+            }
         } else {
+            if count >= 2
+                && kit::outline_button(ui, "Compare")
+                    .on_hover_text("Pick two recordings to see side by side")
+                    .clicked()
+            {
+                app.picking = Some(Vec::new());
+            }
             if count > 0 && kit::outline_button(ui, "Delete all").clicked() {
                 app.confirm_delete_all = true;
             }
@@ -354,6 +370,7 @@ pub fn recordings(ui: &mut Ui, app: &mut App) {
         })
         .collect();
     let mut open = None;
+    let mut toggle = None;
     let mut delete = None;
     let mut confirm = app.confirm_delete.clone();
     kit::card(ui, |ui| {
@@ -373,8 +390,11 @@ pub fn recordings(ui: &mut Ui, app: &mut App) {
                 for (n, &i) in shown.iter().enumerate() {
                     let row = &app.recordings.rows[i];
                     let pending = confirm.as_deref() == Some(row.path.as_path());
-                    match table_row(ui, row, width, width - fixed, pending, n + 1 == shown.len()) {
+                    let picked = app.picking.as_ref().map(|p| p.contains(&row.path));
+                    let last = n + 1 == shown.len();
+                    match table_row(ui, row, width, width - fixed, pending, picked, last) {
                         RowAction::None => {}
+                        RowAction::Open if picked.is_some() => toggle = Some(row.path.clone()),
                         RowAction::Open => open = Some(row.path.clone()),
                         RowAction::AskDelete => confirm = Some(row.path.clone()),
                         RowAction::Delete => delete = Some(row.path.clone()),
@@ -398,6 +418,21 @@ pub fn recordings(ui: &mut Ui, app: &mut App) {
     ));
     if let Some(path) = open {
         app.go(Nav::Open(path));
+    }
+    if let (Some(path), Some(picked)) = (toggle, app.picking.as_mut()) {
+        match picked.iter().position(|p| *p == path) {
+            Some(i) => {
+                picked.remove(i);
+            }
+            None => picked.push(path),
+        }
+        if let [a, b] = picked.as_slice() {
+            match crate::compare::load(a, b) {
+                Ok(c) => app.comparison = Some(Box::new(c)),
+                Err(e) => app.error = Some(format!("{e:#}")),
+            }
+            app.picking = None;
+        }
     }
 }
 
@@ -487,6 +522,8 @@ fn table_row(
     width: f32,
     session_w: f32,
     pending: bool,
+    // Some(ticked) while picking two to compare.
+    picked: Option<bool>,
     last: bool,
 ) -> RowAction {
     let p = pal(ui);
@@ -519,13 +556,24 @@ fn table_row(
     let badge = Rect::from_center_size(egui::pos2(rect.left() + 20.0, cy), egui::vec2(38.0, 38.0));
     ui.painter()
         .rect(badge, 8.0, p.raised, Stroke::new(1.0_f32, p.border));
-    ui.painter().text(
-        badge.center(),
-        Align2::CENTER_CENTER,
-        names::initials(&row.title),
-        font::heading(14.0),
-        p.text,
-    );
+    if picked == Some(true) {
+        ui.painter().rect_filled(badge, 8.0, p.accent);
+        ui.painter().text(
+            badge.center(),
+            Align2::CENTER_CENTER,
+            icons::CHECK,
+            egui::FontId::proportional(20.0),
+            Color32::WHITE,
+        );
+    } else {
+        ui.painter().text(
+            badge.center(),
+            Align2::CENTER_CENTER,
+            names::initials(&row.title),
+            font::heading(14.0),
+            p.text,
+        );
+    }
     let name_x = badge.right() + 14.0;
     let name_w = session_w - (name_x - rect.left()) - 12.0;
     text_in(
@@ -633,6 +681,12 @@ fn table_row(
     }
     x += COLUMNS[ACTIVITY].1;
 
+    if picked.is_some() {
+        return match response.clicked() {
+            true => RowAction::Open,
+            false => RowAction::None,
+        };
+    }
     let trash = Rect::from_center_size(egui::pos2(x + DELETE_W / 2.0, cy), egui::vec2(32.0, 32.0));
     // A child rather than `ui.put`: put moves the layout cursor to the
     // button, which would start the next row inside this one.

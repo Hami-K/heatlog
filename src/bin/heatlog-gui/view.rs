@@ -24,7 +24,7 @@ pub enum Action {
 
 /// The timeline's switcher: which kind of reading is charted.
 #[derive(Clone, Copy, PartialEq)]
-enum Tab {
+pub enum Tab {
     Fps,
     Temperature,
     Speed,
@@ -34,7 +34,7 @@ enum Tab {
 }
 
 impl Tab {
-    const ALL: [(Tab, &'static str); 6] = [
+    pub const ALL: [(Tab, &'static str); 6] = [
         (Tab::Fps, "FPS"),
         (Tab::Temperature, "Temperature"),
         (Tab::Speed, "Speed"),
@@ -62,15 +62,15 @@ impl Tab {
 }
 
 pub struct ChartView {
-    title: &'static str,
-    unit: &'static str,
+    pub title: &'static str,
+    pub unit: &'static str,
     explain: String,
-    points: Vec<[f64; 2]>,
-    y_lo: f64,
-    y_hi: f64,
-    hot_from: Option<f64>,
-    phrase: fn(f64) -> String,
-    tab: Tab,
+    pub points: Vec<[f64; 2]>,
+    pub y_lo: f64,
+    pub y_hi: f64,
+    pub hot_from: Option<f64>,
+    pub phrase: fn(f64) -> String,
+    pub tab: Tab,
 }
 
 /// Plain-language hover text per chart, e.g. "CPU usage 10%".
@@ -91,18 +91,18 @@ fn phrase_for(title: &str) -> fn(f64) -> String {
 pub struct Loaded {
     path: PathBuf,
     session: Session,
-    summary: Summary,
-    verdict_class: &'static str,
+    pub summary: Summary,
+    pub verdict_class: &'static str,
     /// The verdict's first sentence, and the rest.
-    headline: String,
+    pub headline: String,
     explanation: String,
     causes: Vec<causes::Cause>,
-    charts: Vec<ChartView>,
+    pub charts: Vec<ChartView>,
     tab: Tab,
     /// The last export: a success fades, a failure stays until dismissed.
     export_status: Option<Result<crate::Status, String>>,
     /// Every stretch where the machine held performance back.
-    slowdowns: Vec<slowdowns::Slowdown>,
+    pub slowdowns: Vec<slowdowns::Slowdown>,
     /// Which one is open, and the snapshot for it. Worked out on the
     /// click rather than up front: most sessions are never opened this
     /// far.
@@ -165,7 +165,7 @@ pub fn load_session(path: &Path) -> anyhow::Result<Loaded> {
     })
 }
 
-fn verdict_color(class: &str, p: &theme::Palette) -> Color32 {
+pub fn verdict_color(class: &str, p: &theme::Palette) -> Color32 {
     match class {
         "good" => p.green,
         "warn" => p.amber,
