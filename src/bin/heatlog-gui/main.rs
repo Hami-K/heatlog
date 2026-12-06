@@ -131,6 +131,10 @@ pub struct History {
     pub gpu2_util_pct: VecDeque<f64>,
     pub ram_gb: VecDeque<f64>,
     pub fan_rpm: VecDeque<f64>,
+    pub fps: VecDeque<f64>,
+    /// Each second's frame times, so the last minute's 1% low is worked
+    /// out from real frames rather than averaged averages.
+    pub fps_frames: VecDeque<Vec<(u16, u32)>>,
 }
 
 fn push(series: &mut VecDeque<f64>, value: f64) {
@@ -201,6 +205,7 @@ pub struct SettingsDraft {
     pub temp_source: String,
     pub pawnio_safety_check: bool,
     pub pawnio_if_heatlog_unmaintained: bool,
+    pub record_fps: bool,
 }
 
 impl SettingsDraft {
@@ -216,6 +221,7 @@ impl SettingsDraft {
             temp_source: cfg.temp_source.clone(),
             pawnio_safety_check: cfg.pawnio_safety_check,
             pawnio_if_heatlog_unmaintained: cfg.pawnio_if_heatlog_unmaintained,
+            record_fps: cfg.record_fps,
         }
     }
 }
@@ -431,6 +437,7 @@ impl App {
         cfg.temp_source = self.settings.temp_source.clone();
         cfg.pawnio_safety_check = self.settings.pawnio_safety_check;
         cfg.pawnio_if_heatlog_unmaintained = self.settings.pawnio_if_heatlog_unmaintained;
+        cfg.record_fps = self.settings.record_fps;
         match heatlog::config::save(&cfg) {
             Ok(()) => {
                 self.settings_saved =
@@ -534,6 +541,13 @@ impl App {
                     }
                     if let Some(rpm) = sample.fastest_fan() {
                         push(&mut self.hist.fan_rpm, f64::from(rpm));
+                    }
+                    if let Some(fps) = &sample.fps {
+                        push(&mut self.hist.fps, f64::from(fps.fps));
+                        self.hist.fps_frames.push_back(fps.frame_hist.clone());
+                        if self.hist.fps_frames.len() > HISTORY {
+                            self.hist.fps_frames.pop_front();
+                        }
                     }
                     push(&mut self.hist.ram_gb, sample.ram_used_mib as f64 / 1024.0);
                     if let Some(rec) = &mut self.recording {

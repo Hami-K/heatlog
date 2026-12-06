@@ -581,6 +581,23 @@ fn metric_cards(ui: &mut Ui, app: &App) {
             ),
         });
     }
+    if let Some(fps) = &s.fps {
+        // The last minute's worst 1%, from every frame in it.
+        let low =
+            heatlog::sensors::presentmon::stats(app.hist.fps_frames.iter().map(Vec::as_slice))
+                .map(|st| format!(" · 1% low {:.0}", st.low1_fps))
+                .unwrap_or_default();
+        cards.push(Metric {
+            label: "FPS".to_string(),
+            value: format!(
+                "{:.0}",
+                app.smooth(|s| s.fps.as_ref().map_or(0.0, |f| f.fps))
+            ),
+            unit: "fps",
+            detail: format!("{}{low}", names::display_name(&fps.app)),
+            graph: Graph::Spark(&app.hist.fps, max_of(&app.hist.fps), p.green),
+        });
+    }
     if s.fastest_fan().is_some() {
         cards.push(Metric {
             label: "Fans".to_string(),
@@ -822,6 +839,19 @@ fn sources(ui: &mut Ui, app: &App) -> Option<Nav> {
             None => {
                 kit::chip(ui, p.muted, "Fans", "not reported");
             }
+        }
+        use heatlog::sensors::presentmon::FpsState;
+        let (dot, detail) = match (info.fps, &info.fps_error) {
+            (FpsState::Running, _) => (p.green, "PresentMon"),
+            (FpsState::NeedsAdmin, _) => (p.muted, "needs administrator"),
+            (FpsState::Off, _) => (p.muted, "off in Settings"),
+            (FpsState::NotDownloaded, Some(_)) => (p.amber, "PresentMon download failed"),
+            (FpsState::NotDownloaded, None) => (p.muted, "getting PresentMon"),
+            (FpsState::Stopped, _) => (p.amber, "PresentMon stopped"),
+        };
+        let chip = kit::chip(ui, dot, "FPS", detail);
+        if let Some(error) = &info.fps_error {
+            chip.on_hover_text(error);
         }
         if app.latest.as_ref().is_some_and(|s| s.power.is_some()) {
             kit::chip(ui, p.green, "Power source", "Windows");

@@ -75,7 +75,21 @@ pub fn build(session: &Session, summary: &Summary) -> Vec<ChartData> {
     // Each chart owns its band list; the lists are a handful of episode
     // ranges at most, so the clones are trivial.
     let gpu_bands_for_fans = gpu_bands.clone();
+    let gpu_bands_for_fps = gpu_bands.clone();
     let charts = vec![
+        ChartData {
+            title: "FPS",
+            unit: "fps",
+            explain: explain(
+                "Frames per second, from the program drawing the most of them. A dip inside a shaded stretch is a slowdown you could see.",
+                &gpu_bands,
+                gpu_shaded,
+            ),
+            points: pick(&|s| s.fps.as_ref().map(|f| f64::from(f.fps))),
+            bands: gpu_bands_for_fps,
+            band_class: "gpu",
+            y: YAxis::FromZero,
+        },
         ChartData {
             title: "GPU temperature",
             unit: "°C",
@@ -170,7 +184,7 @@ pub fn build(session: &Session, summary: &Summary) -> Vec<ChartData> {
             title: "Fan speed",
             unit: "rpm",
             explain: explain(
-                "How hard the fans are working. A flat line at the top means they are                  already giving everything they have.",
+                "How hard the fans are working. A flat line at the top means they are already giving everything they have.",
                 &gpu_bands,
                 gpu_shaded,
             ),

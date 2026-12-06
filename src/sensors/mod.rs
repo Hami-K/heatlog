@@ -5,5 +5,6 @@ pub mod gpu;
 pub mod hwinfo;
 pub mod pawnio;
 pub mod power;
+pub mod presentmon;
 pub mod processes;
 pub mod wddm;

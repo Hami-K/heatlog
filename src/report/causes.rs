@@ -385,6 +385,7 @@ mod tests {
                 rpm: 5000,
             }],
             power: None,
+            fps: None,
             top_procs: procs
                 .iter()
                 .map(|(name, cpu_pct)| ProcSample {

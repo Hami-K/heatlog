@@ -11,6 +11,7 @@ use crate::sensors::cpu::CpuSnapshot;
 pub use crate::sensors::cpu_temp::{Fan, Reading};
 pub use crate::sensors::gpu::GpuSample;
 pub use crate::sensors::power::PowerSample;
+pub use crate::sensors::presentmon::FpsSample;
 pub use crate::sensors::processes::ProcSample;
 
 /// First line of every session file; per-sample lines follow.
@@ -59,6 +60,9 @@ pub struct Sample {
     /// shows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub power: Option<PowerSample>,
+    /// Frames per second, when PresentMon was running.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fps: Option<FpsSample>,
 }
 
 impl Sample {
@@ -85,6 +89,7 @@ impl Sample {
             fans: reading.fans,
             top_procs,
             power,
+            fps: None,
         }
     }
 }
@@ -331,6 +336,7 @@ mod tests {
             fans: Vec::new(),
             top_procs: Vec::new(),
             power: None,
+            fps: None,
         })
         .unwrap()
     }

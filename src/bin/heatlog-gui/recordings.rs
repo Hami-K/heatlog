@@ -28,6 +28,8 @@ pub struct RowExtra {
     /// Whether the GPU says when it slows down. When it does not, a
     /// quiet verdict means "cannot tell", not "low load".
     pub gpu_throttle_known: bool,
+    /// Average frames per second, for sessions recorded with PresentMon.
+    pub avg_fps: Option<f64>,
 }
 
 pub struct Row {
@@ -97,6 +99,7 @@ impl Recordings {
                         spark: Vec::new(),
                         slowdowns: Vec::new(),
                         gpu_throttle_known: true,
+                        avg_fps: None,
                     });
                 if tx.send((i, extra)).is_err() {
                     return;
@@ -157,6 +160,7 @@ fn analyze(s: &session::Session) -> Option<RowExtra> {
             .map(|d| (d.start_secs as f32 / duration, d.end_secs as f32 / duration))
             .collect(),
         gpu_throttle_known: summary.gpu.as_ref().is_none_or(|g| g.throttle.is_some()),
+        avg_fps: summary.fps.as_ref().map(|f| f.avg_fps),
     })
 }
 
@@ -266,13 +270,16 @@ fn matches(row: &Row, query: &str) -> bool {
 }
 
 /// Column widths after the session column, which takes what is left.
-const COLUMNS: [(&str, f32); 5] = [
+const COLUMNS: [(&str, f32); 6] = [
     ("Length", 90.0),
     ("CPU peak", 90.0),
     ("GPU peak", 90.0),
+    ("FPS", 70.0),
     ("Verdict", 180.0),
     ("Activity", 130.0),
 ];
+const VERDICT: usize = 4;
+const ACTIVITY: usize = 5;
 const SESSION_MIN: f32 = 240.0;
 const DELETE_W: f32 = 40.0;
 const ROW_H: f32 = 68.0;
@@ -545,6 +552,9 @@ fn table_row(
         fmt_time(row.duration_secs),
         peak(extra.and_then(|e| e.cpu_peak_c)),
         peak(extra.and_then(|e| e.gpu_peak_c)),
+        extra
+            .and_then(|e| e.avg_fps)
+            .map_or("—".to_string(), |f| format!("{f:.0}")),
     ]
     .into_iter()
     .enumerate()
@@ -590,18 +600,18 @@ fn table_row(
         egui::UiBuilder::new()
             .max_rect(Rect::from_min_size(
                 egui::pos2(x, cy - 15.0),
-                egui::vec2(COLUMNS[3].1 - 10.0, 30.0),
+                egui::vec2(COLUMNS[VERDICT].1 - 10.0, 30.0),
             ))
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
     kit::pill(&mut child, color, &verdict, false);
-    x += COLUMNS[3].1;
+    x += COLUMNS[VERDICT].1;
 
     // Activity.
     if let Some(e) = extra.filter(|e| e.spark.len() >= 2) {
         let spark = Rect::from_min_size(
             egui::pos2(x, cy - 16.0),
-            egui::vec2(COLUMNS[4].1 - 16.0, 32.0),
+            egui::vec2(COLUMNS[ACTIVITY].1 - 16.0, 32.0),
         );
         let lo = e.spark.iter().copied().fold(f64::INFINITY, f64::min);
         let hi = e.spark.iter().copied().fold(f64::NEG_INFINITY, f64::max);
@@ -621,7 +631,7 @@ fn table_row(
         let line = if color == p.muted { p.accent } else { color };
         kit::line_area(ui.painter(), &points, spark.bottom(), line, 0.25);
     }
-    x += COLUMNS[4].1;
+    x += COLUMNS[ACTIVITY].1;
 
     let trash = Rect::from_center_size(egui::pos2(x + DELETE_W / 2.0, cy), egui::vec2(32.0, 32.0));
     // A child rather than `ui.put`: put moves the layout cursor to the
@@ -650,6 +660,7 @@ mod tests {
             spark: Vec::new(),
             slowdowns: vec![(0.1, 0.2); slowdowns],
             gpu_throttle_known: known,
+            avg_fps: None,
         }
     }
 

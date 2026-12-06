@@ -957,6 +957,28 @@ pub fn settings(ui: &mut egui::Ui, app: &mut App) -> Option<Nav> {
         ui.add_space(GAP);
 
         card(ui, |ui| {
+            ui.label(RichText::new("Frames per second").font(font::semibold(16.0)));
+            ui.checkbox(
+                &mut app.settings.record_fps,
+                "Record FPS, 1% lows and stutters while heatlog runs as administrator",
+            );
+            ui.add(
+                egui::Label::new(
+                    RichText::new(
+                        "heatlog reads frames through Intel's PresentMon, which watches the events Windows already reports about each frame. It never touches the game, so there is nothing for an anti-cheat to object to. Watching those events needs administrator rights, so FPS only appears when heatlog is started as administrator; it never asks on its own. The first time, heatlog downloads PresentMon (MIT licence) from Intel's GitHub release and checks it against a fixed checksum.",
+                    )
+                    .weak()
+                    .small(),
+                )
+                .wrap(),
+            );
+            if let Some(error) = app.info.as_ref().and_then(|i| i.fps_error.as_ref()) {
+                ui.label(RichText::new(format!("Download failed: {error}")).color(pal(ui).amber));
+            }
+        });
+        ui.add_space(GAP);
+
+        card(ui, |ui| {
             ui.label(RichText::new("Updates").font(font::semibold(16.0)));
             ui.checkbox(
                 &mut app.settings.check_updates,

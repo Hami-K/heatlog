@@ -13,6 +13,7 @@ use heatlog::config::{self, Config};
 use heatlog::recorder::{self, Sensors};
 use heatlog::sensors::cpu_temp::{self, Availability};
 use heatlog::sensors::gpu::GpuInfo;
+use heatlog::sensors::presentmon::{self, FpsState};
 use heatlog::session::{Sample, SessionWriter};
 
 pub enum Cmd {
@@ -43,6 +44,10 @@ pub struct Info {
     pub games: Vec<String>,
     pub interval_secs: u64,
     pub avail: Availability,
+    /// Whether frames per second are being read, and if not, why not.
+    pub fps: FpsState,
+    /// Set when PresentMon could not be downloaded.
+    pub fps_error: Option<String>,
 }
 
 pub enum Event {
@@ -114,7 +119,7 @@ fn run(ctx: egui::Context, cmds: Receiver<Cmd>, events: Sender<Event>) {
     // what this run starts with.
     heatlog::driver_safety::refresh_in_background(&cfg);
     let mut sensors = Sensors::init(&cfg);
-    let info = |sensors: &Sensors, cfg: &Config| {
+    let info = |sensors: &Sensors, cfg: &Config, fps_error: &Option<String>| {
         Event::Ready(Box::new(Info {
             cpu_name: sensors.cpu_name().to_string(),
             gpu: sensors.gpu_info().cloned(),
@@ -126,9 +131,24 @@ fn run(ctx: egui::Context, cmds: Receiver<Cmd>, events: Sender<Event>) {
             games: cfg.games.clone(),
             interval_secs: cfg.interval_secs.max(1),
             avail: cpu_temp::availability(cfg),
+            fps: sensors.fps_state(),
+            fps_error: fps_error.clone(),
         }))
     };
-    send(info(&sensors, &cfg));
+    // PresentMon is fetched off this thread, and only when it could run:
+    // a download that cannot be used would be wasted.
+    let (fps_tx, fps_rx) = mpsc::channel();
+    let fetch_presentmon = |cfg: &Config| {
+        if cfg.record_fps && heatlog::elevate::is_elevated() && !presentmon::is_downloaded() {
+            let tx = fps_tx.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(presentmon::ensure().map_err(|e| format!("{e:#}")));
+            });
+        }
+    };
+    fetch_presentmon(&cfg);
+    let mut fps_error: Option<String> = None;
+    send(info(&sensors, &cfg, &fps_error));
 
     let mut auto = false;
     let mut sys = System::new();
@@ -169,12 +189,14 @@ fn run(ctx: egui::Context, cmds: Receiver<Cmd>, events: Sender<Event>) {
                         cfg = fresh;
                     }
                     sensors.reprobe_temp(&cfg);
+                    sensors.set_record_fps(cfg.record_fps);
+                    fetch_presentmon(&cfg);
                     temp_worked = false;
                     if hinted {
                         hinted = false;
                         send(Event::HintResolved);
                     }
-                    send(info(&sensors, &cfg));
+                    send(info(&sensors, &cfg, &fps_error));
                 }
                 Ok(Cmd::Settings {
                     games,
@@ -182,7 +204,7 @@ fn run(ctx: egui::Context, cmds: Receiver<Cmd>, events: Sender<Event>) {
                 }) => {
                     cfg.games = games;
                     cfg.interval_secs = interval_secs;
-                    send(info(&sensors, &cfg));
+                    send(info(&sensors, &cfg, &fps_error));
                 }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => return, // UI closed
@@ -199,10 +221,21 @@ fn run(ctx: egui::Context, cmds: Receiver<Cmd>, events: Sender<Event>) {
             || (sensors.cpu_temp_source() != Some("PawnIO")
                 && matches!(pinned.as_str(), "" | "auto" | "pawnio")
                 && heatlog::driver_safety::status(&cfg).usable);
+        // PresentMon arriving, or stopping: start it (again) when it can
+        // run, and tell the window either way.
+        if let Ok(result) = fps_rx.try_recv() {
+            fps_error = result.err();
+            sensors.start_fps();
+            send(info(&sensors, &cfg, &fps_error));
+        } else if sensors.fps_state() == FpsState::Stopped && tick.is_multiple_of(15) {
+            sensors.start_fps();
+            send(info(&sensors, &cfg, &fps_error));
+        }
+
         if could_do_better && tick.is_multiple_of(15) {
             sensors.reprobe_temp(&cfg);
             if sensors.cpu_temp_source().is_some() {
-                send(info(&sensors, &cfg));
+                send(info(&sensors, &cfg, &fps_error));
             }
         }
 

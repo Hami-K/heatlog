@@ -25,6 +25,7 @@ pub enum Action {
 /// The timeline's switcher: which kind of reading is charted.
 #[derive(Clone, Copy, PartialEq)]
 enum Tab {
+    Fps,
     Temperature,
     Speed,
     Power,
@@ -33,7 +34,8 @@ enum Tab {
 }
 
 impl Tab {
-    const ALL: [(Tab, &'static str); 5] = [
+    const ALL: [(Tab, &'static str); 6] = [
+        (Tab::Fps, "FPS"),
         (Tab::Temperature, "Temperature"),
         (Tab::Speed, "Speed"),
         (Tab::Power, "Power"),
@@ -43,7 +45,9 @@ impl Tab {
 
     fn of(title: &str) -> Tab {
         let title = title.to_lowercase();
-        if title.contains("fan") {
+        if title == "fps" {
+            Tab::Fps
+        } else if title.contains("fan") {
             Tab::Fans
         } else if title.contains("temperature") {
             Tab::Temperature
@@ -378,6 +382,20 @@ fn summary_cards(ui: &mut Ui, loaded: &Loaded) {
             format!("at {}", fmt_time(series.peak_at_secs)),
         )
     };
+    if let Some(fps) = &s.fps {
+        cards.push((
+            "Average FPS",
+            format!("{:.0}", fps.avg_fps),
+            "fps",
+            format!("1% low {:.0}", fps.low1_fps),
+        ));
+        cards.push((
+            "Stutters",
+            fps.stutters.to_string(),
+            "",
+            "frames over 2.5× the usual time".to_string(),
+        ));
+    }
     if let Some(t) = s.gpu.as_ref().and_then(|g| g.temp_c.as_ref()) {
         let (v, at) = peak(t);
         cards.push(("Peak GPU temp", v, "°C", at));
@@ -773,6 +791,14 @@ fn possible_causes(
             .next()
             .and_then(|n| n.parse::<f64>().ok())
     };
+    // What a player noticed, first: the frame rate falling with it.
+    if let Some((before, during)) = slow.fps.filter(|(b, d)| *d < *b * 0.9) {
+        out.push(format!(
+            "FPS dropped from {before:.0} to {during:.0} for {} while the {}.",
+            length_words(slow.seconds.max(1)),
+            kind(slow, &theme::DARK).1
+        ));
+    }
     let heat = slow.first_reason.contains("thermal") || slow.first_reason.contains("slowdown");
     if slow.source == slowdowns::Source::Gpu && heat {
         let fans = row("Fan speed")
@@ -845,6 +871,9 @@ fn breakdown(slow: &slowdowns::Slowdown) -> Vec<(&'static str, String)> {
     }
     if let Some(ramp) = slow.temp_ramp_c_per_min {
         rows.push(("Temperature rise", format!("{ramp:+.0} °C/min before")));
+    }
+    if let Some((before, during)) = slow.fps {
+        rows.push(("FPS", format!("{before:.0} → {during:.0}")));
     }
     rows.push((
         "Power limit",
@@ -1097,6 +1126,7 @@ mod tests {
             clock_drop_pct: None,
             temp_ramp_c_per_min: None,
             worst_at_secs: 110,
+            fps: None,
         }
     }
 
@@ -1152,6 +1182,22 @@ mod tests {
                 "chrome.exe was using 14% of the CPU, against 2% half a minute earlier.",
             ]
         );
+    }
+
+    #[test]
+    fn a_frame_rate_drop_is_said_first_and_only_when_it_happened() {
+        let mut slow = slowdown("HW thermal slowdown", false);
+        slow.seconds = 8;
+        slow.fps = Some((144.0, 70.0));
+        let found = possible_causes(&slow, None, Cooling::Unknown, None);
+        assert_eq!(
+            found[0],
+            "FPS dropped from 144 to 70 for 8 s while the GPU hit its heat limit."
+        );
+        // A frame rate that held up is not a cause.
+        slow.fps = Some((144.0, 140.0));
+        let found = possible_causes(&slow, None, Cooling::Unknown, None);
+        assert!(!found[0].starts_with("FPS"));
     }
 
     #[test]

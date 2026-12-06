@@ -41,6 +41,41 @@ pub struct Summary {
     /// part-way through. None for sessions recorded before heatlog read
     /// this, or on a machine that would not say.
     pub power: Option<PowerSummary>,
+    /// Frames per second, for sessions recorded with PresentMon running.
+    pub fps: Option<FpsSummary>,
+}
+
+/// Frames per second over a session, for the program that presented the
+/// most frames - during a game, the game.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FpsSummary {
+    pub app: String,
+    pub avg_fps: f64,
+    pub low1_fps: f64,
+    pub stutters: u64,
+}
+
+fn analyze_fps(samples: &[Sample]) -> Option<FpsSummary> {
+    let mut counts: std::collections::BTreeMap<&str, usize> = Default::default();
+    for fps in samples.iter().filter_map(|s| s.fps.as_ref()) {
+        *counts.entry(fps.app.as_str()).or_default() += 1;
+    }
+    let app = counts.into_iter().max_by_key(|(_, n)| *n)?.0;
+    // Only that program's frames: a launcher or the desktop before the
+    // game started would otherwise pull the figures around.
+    let stats = crate::sensors::presentmon::stats(
+        samples
+            .iter()
+            .filter_map(|s| s.fps.as_ref())
+            .filter(|f| f.app == app)
+            .map(|f| f.frame_hist.as_slice()),
+    )?;
+    Some(FpsSummary {
+        app: app.to_string(),
+        avg_fps: stats.avg_fps,
+        low1_fps: stats.low1_fps,
+        stutters: stats.stutters,
+    })
 }
 
 /// What the machine was running on during a session, and whether that
@@ -175,6 +210,7 @@ pub fn analyze(session: &Session) -> Result<Summary> {
         ),
         cooling: cooling_verdict(samples),
         power: analyze_power(samples, &offsets, interval),
+        fps: analyze_fps(samples),
     })
 }
 
@@ -579,6 +615,13 @@ pub fn print(s: &Summary) {
         s.interval_secs
     );
 
+    if let Some(fps) = &s.fps {
+        println!(
+            "FPS  {:.0} average, {:.0} 1% low, {} stutter(s)  ({})",
+            fps.avg_fps, fps.low1_fps, fps.stutters, fps.app
+        );
+    }
+
     println!();
     match (&s.gpu, &s.gpu_name) {
         (Some(gpu), name) => {
@@ -791,6 +834,7 @@ mod tests {
             fans: Vec::new(),
             top_procs: Vec::new(),
             power: None,
+            fps: None,
         }
     }
 
@@ -965,6 +1009,7 @@ mod tests {
             fan_rpm: None,
             cooling: Cooling::Unknown,
             power: None,
+            fps: None,
         }
     }
 
@@ -1020,6 +1065,7 @@ mod tests {
             fan_rpm: None,
             cooling: Cooling::Unknown,
             power: None,
+            fps: None,
         };
         let (class, text) = verdict(&summary);
         assert_eq!(class, "bad");

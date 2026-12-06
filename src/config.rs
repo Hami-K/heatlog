@@ -40,6 +40,9 @@ pub struct Config {
     pub pawnio_if_heatlog_unmaintained: bool,
     /// The app's colours: "system" follows Windows, or "light" / "dark".
     pub theme: String,
+    /// Read frames per second through PresentMon, when heatlog runs as
+    /// administrator.
+    pub record_fps: bool,
 }
 
 impl Default for Config {
@@ -57,6 +60,7 @@ impl Default for Config {
             pawnio_safety_check: true,
             pawnio_if_heatlog_unmaintained: false,
             theme: "system".to_string(),
+            record_fps: true,
         }
     }
 }
@@ -132,6 +136,12 @@ pawnio_if_heatlog_unmaintained = false
 # The desktop app's colours: "system" follows Windows' light or dark
 # setting as it changes, or pin "light" or "dark".
 theme = "system"
+
+# Frames per second, read through Intel's PresentMon when heatlog runs as
+# administrator (it needs that to watch frames). heatlog downloads
+# PresentMon from its GitHub release the first time, checked against a
+# fixed checksum. Set to false to never download or run it.
+record_fps = true
 "#;
 
 /// The version that last ran. Kept beside the config rather than in it:

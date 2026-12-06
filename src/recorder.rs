@@ -14,6 +14,7 @@ use crate::config::Config;
 use crate::sensors::cpu::CpuSensor;
 use crate::sensors::cpu_temp::{self, CpuTempSource};
 use crate::sensors::gpu::{self, GpuInfo, GpuSource};
+use crate::sensors::presentmon::{self, FpsState, FpsWatch};
 use crate::sensors::processes::ProcessWatch;
 use crate::session::{Sample, SessionMeta, SessionWriter};
 
@@ -34,6 +35,9 @@ pub struct Sensors {
     processes: Option<ProcessWatch>,
     cpu_name: String,
     ram_total_mib: u64,
+    /// PresentMon, while it runs: only ever when heatlog is elevated.
+    fps: Option<FpsWatch>,
+    record_fps: bool,
 }
 
 impl Sensors {
@@ -45,7 +49,7 @@ impl Sensors {
         let mut temp_source = cpu_temp::detect(cfg);
         let fan_source = fan_source_for(&cfg.lhm_url, &mut temp_source);
         let first_read = cpu.read();
-        Self {
+        let mut sensors = Self {
             gpus,
             cpu,
             temp_source,
@@ -53,6 +57,43 @@ impl Sensors {
             processes: cfg.record_processes.then(ProcessWatch::new),
             cpu_name: first_read.name,
             ram_total_mib: first_read.ram_total_mib,
+            fps: None,
+            record_fps: cfg.record_fps,
+        };
+        sensors.start_fps();
+        sensors
+    }
+
+    /// Starts PresentMon when it can run and is not running yet. Never
+    /// asks for elevation: without it this simply does nothing.
+    pub fn start_fps(&mut self) {
+        if self.fps.is_none()
+            && self.record_fps
+            && crate::elevate::is_elevated()
+            && presentmon::is_downloaded()
+        {
+            self.fps = FpsWatch::start().ok();
+        }
+    }
+
+    /// Switches frame reading on or off, as Settings asks.
+    pub fn set_record_fps(&mut self, on: bool) {
+        self.record_fps = on;
+        if on {
+            self.start_fps();
+        } else {
+            self.fps = None;
+        }
+    }
+
+    /// Whether frames per second are being read, and if not, why not.
+    pub fn fps_state(&self) -> FpsState {
+        match (self.record_fps, crate::elevate::is_elevated()) {
+            (false, _) => FpsState::Off,
+            (true, false) => FpsState::NeedsAdmin,
+            _ if self.fps.is_some() => FpsState::Running,
+            _ if !presentmon::is_downloaded() => FpsState::NotDownloaded,
+            _ => FpsState::Stopped,
         }
     }
 
@@ -127,7 +168,10 @@ impl Sensors {
         // Two unprivileged calls, and the only way a report can tell
         // "slow because it is on battery" from "slow because it is hot".
         let power = crate::sensors::power::read();
-        Sample::new(
+        if self.fps.as_mut().is_some_and(|watch| !watch.running()) {
+            self.fps = None;
+        }
+        let mut sample = Sample::new(
             Utc::now(),
             cpu_snap,
             gpu_snap,
@@ -135,7 +179,9 @@ impl Sensors {
             reading,
             top_procs,
             power,
-        )
+        );
+        sample.fps = self.fps.as_mut().and_then(FpsWatch::take);
+        sample
     }
 
     pub fn session_meta(&self, interval_secs: u64, game: Option<String>) -> SessionMeta {

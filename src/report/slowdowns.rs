@@ -44,6 +44,9 @@ pub struct Slowdown {
     pub temp_ramp_c_per_min: Option<f64>,
     /// The worst moment: the lowest clock, or failing that the start.
     pub worst_at_secs: u64,
+    /// Average frames per second over the half minute before, and during
+    /// the stretch, when PresentMon was running for both.
+    pub fps: Option<(f64, f64)>,
 }
 
 impl Slowdown {
@@ -135,9 +138,29 @@ pub fn find(session: &Session, summary: &Summary) -> Vec<Slowdown> {
                 },
                 temp_ramp_c_per_min: temp_ramp(samples, start, at(start)),
                 worst_at_secs: worst_moment(window, at(start)).unwrap_or_else(|| at(start)),
+                fps: fps_change(
+                    samples,
+                    start,
+                    end,
+                    (LOOKBACK_SECS / interval).max(1) as usize,
+                ),
             }
         })
         .collect()
+}
+
+/// Average FPS over `lookback` samples before the stretch, and over the
+/// stretch itself.
+fn fps_change(samples: &[Sample], start: usize, end: usize, lookback: usize) -> Option<(f64, f64)> {
+    let mean = |window: &[Sample]| -> Option<f64> {
+        let fps: Vec<f64> = window
+            .iter()
+            .filter_map(|s| s.fps.as_ref().map(|f| f64::from(f.fps)))
+            .collect();
+        (!fps.is_empty()).then(|| fps.iter().sum::<f64>() / fps.len() as f64)
+    };
+    let before = mean(&samples[start.saturating_sub(lookback)..start])?;
+    Some((before, mean(&samples[start..=end])?))
 }
 
 /// How far `low` sits below `best`, as a percentage. None unless both are
@@ -365,6 +388,7 @@ mod tests {
                     ram_used_mib: 8000,
                     fans: Vec::new(),
                     power: None,
+                    fps: None,
                     top_procs: match throttling {
                         true => vec![
                             ProcSample {
@@ -424,6 +448,29 @@ mod tests {
         // which is 60 degrees a minute.
         assert_eq!(slow.temp_ramp_c_per_min.map(|r| r.round()), Some(60.0));
         assert_eq!(slow.when(), "0:20 - 0:30 (0:10)");
+    }
+
+    #[test]
+    fn a_slowdown_says_what_happened_to_the_frame_rate() {
+        let mut session = session();
+        // No frames recorded: nothing to compare.
+        let summary = report::analyze(&session).unwrap();
+        assert_eq!(find(&session, &summary)[0].fps, None);
+
+        // 144 fps until the throttling, 70 during it.
+        for (i, sample) in session.samples.iter_mut().enumerate() {
+            let fps = if (20..30).contains(&i) { 70.0 } else { 144.0 };
+            sample.fps = Some(crate::session::FpsSample {
+                app: "Game.exe".into(),
+                fps,
+                frame_hist: vec![((2000.0 / fps).round() as u16, fps as u32)],
+            });
+        }
+        let summary = report::analyze(&session).unwrap();
+        assert_eq!(find(&session, &summary)[0].fps, Some((144.0, 70.0)));
+        let fps = summary.fps.expect("an FPS summary");
+        assert_eq!(fps.app, "Game.exe");
+        assert!(fps.low1_fps < 75.0 && fps.avg_fps > 100.0, "{fps:?}");
     }
 
     #[test]
