@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod alert;
 mod chart;
 mod compare;
 mod hold;
@@ -34,6 +35,15 @@ pub const HISTORY: usize = 61;
 /// change once a second; 60 is for the pointer readouts feeling smooth,
 /// not for the data.
 const MAX_FPS: u64 = 60;
+
+/// The window's Win32 handle, for notifications.
+fn window_handle(cc: &eframe::CreationContext<'_>) -> Option<isize> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match cc.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
+        _ => None,
+    }
+}
 
 fn main() -> Result<(), eframe::Error> {
     // Left behind by an in-app update: Windows cannot delete a running
@@ -204,6 +214,7 @@ pub struct SettingsDraft {
     pub pawnio_safety_check: bool,
     pub pawnio_if_heatlog_unmaintained: bool,
     pub record_fps: bool,
+    pub heat_alerts: bool,
 }
 
 impl SettingsDraft {
@@ -220,6 +231,7 @@ impl SettingsDraft {
             pawnio_safety_check: cfg.pawnio_safety_check,
             pawnio_if_heatlog_unmaintained: cfg.pawnio_if_heatlog_unmaintained,
             record_fps: cfg.record_fps,
+            heat_alerts: cfg.heat_alerts,
         }
     }
 }
@@ -237,6 +249,9 @@ pub struct App {
     /// dropped out for a moment: shown greyed (see [`hold`]).
     pub stale: std::collections::HashSet<&'static str>,
     seen: hold::Seen,
+    alerter: alert::Alerter,
+    /// The window, for notifications to come from.
+    hwnd: Option<isize>,
     /// Whether the window has focus; drives how often it repaints.
     pub focused: bool,
     pub hist: History,
@@ -343,6 +358,8 @@ impl App {
             latest: None,
             stale: Default::default(),
             seen: Default::default(),
+            alerter: Default::default(),
+            hwnd: window_handle(cc),
             prev: None,
             sample_at: Instant::now(),
             focused: true,
@@ -447,6 +464,7 @@ impl App {
         cfg.pawnio_safety_check = self.settings.pawnio_safety_check;
         cfg.pawnio_if_heatlog_unmaintained = self.settings.pawnio_if_heatlog_unmaintained;
         cfg.record_fps = self.settings.record_fps;
+        cfg.heat_alerts = self.settings.heat_alerts;
         match heatlog::config::save(&cfg) {
             Ok(()) => {
                 self.settings_saved =
@@ -555,6 +573,19 @@ impl App {
                     if let Some(rec) = &mut self.recording {
                         rec.samples += 1;
                     }
+                    if self.recording.is_some() && self.settings.heat_alerts {
+                        let info = self.info.as_ref();
+                        let hot = alert::hot(
+                            &sample,
+                            info.and_then(|i| i.cpu_throttle).map(|t| t.celsius),
+                            info.and_then(|i| i.gpu.as_ref()).and_then(|g| g.slowdown_c),
+                        );
+                        if let (Some(text), Some(hwnd)) =
+                            (self.alerter.check(hot, Instant::now()), self.hwnd)
+                        {
+                            alert::notify(hwnd, "heatlog: running hot", &text);
+                        }
+                    }
                     let mut sample = *sample;
                     self.stale = hold::hold(
                         &mut sample,
@@ -627,6 +658,9 @@ impl eframe::App for App {
     /// session would outlive heatlog; end it here.
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         heatlog::sensors::presentmon::end_session();
+        if let Some(hwnd) = self.hwnd {
+            alert::clear(hwnd);
+        }
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {

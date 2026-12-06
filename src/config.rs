@@ -43,6 +43,9 @@ pub struct Config {
     /// Read frames per second through PresentMon, when heatlog runs as
     /// administrator.
     pub record_fps: bool,
+    /// A Windows notification while recording when the CPU or GPU runs
+    /// at its heat limit.
+    pub heat_alerts: bool,
 }
 
 impl Default for Config {
@@ -61,6 +64,7 @@ impl Default for Config {
             pawnio_if_heatlog_unmaintained: false,
             theme: "system".to_string(),
             record_fps: true,
+            heat_alerts: true,
         }
     }
 }
@@ -142,6 +146,10 @@ theme = "system"
 # PresentMon from its GitHub release the first time, checked against a
 # fixed checksum. Set to false to never download or run it.
 record_fps = true
+
+# While recording, a Windows notification when the CPU or GPU stays at its
+# heat limit for 10 seconds; at most one every 10 minutes.
+heat_alerts = true
 "#;
 
 /// The version that last ran. Kept beside the config rather than in it:

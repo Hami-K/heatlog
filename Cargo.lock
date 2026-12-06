@@ -1770,6 +1770,7 @@ dependencies = [
  "egui-phosphor",
  "nvml-wrapper",
  "ratatui",
+ "raw-window-handle",
  "serde",
  "serde_json",
  "sha2",

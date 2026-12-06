@@ -72,6 +72,10 @@ temperatures, frame rate, verdict and an activity sparkline](docs/recordings-lig
    of your last 5 Siege sessions the GPU slowed down after about 20
    minutes", on the Recordings page and in that game's reports.
 
+While recording, heatlog sends a Windows notification if the CPU or GPU
+stays at its heat limit for 10 seconds (at most one every 10 minutes; off
+in Settings under **Heat alerts**).
+
 CPU temperature and FPS need heatlog to run as administrator; Settings can
 restart it that way, and heatlog never elevates on its own. Everything else
 works without it. See [CPU temperature and fans](docs/cpu-temperature.md)

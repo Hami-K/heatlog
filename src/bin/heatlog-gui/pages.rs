@@ -989,6 +989,25 @@ pub fn settings(ui: &mut egui::Ui, app: &mut App) -> Option<Nav> {
         ui.add_space(GAP);
 
         card(ui, |ui| {
+            ui.label(RichText::new("Heat alerts").font(font::semibold(16.0)));
+            ui.checkbox(
+                &mut app.settings.heat_alerts,
+                "Notify me while recording when the CPU or GPU runs at its heat limit",
+            );
+            ui.add(
+                egui::Label::new(
+                    RichText::new(
+                        "A Windows notification when either chip stays within 3 °C of the point where it slows down, or the GPU says it is slowing down to cool off, for 10 seconds. At most one every 10 minutes. Windows can hide notifications while a game is fullscreen, depending on Focus settings.",
+                    )
+                    .weak()
+                    .small(),
+                )
+                .wrap(),
+            );
+        });
+        ui.add_space(GAP);
+
+        card(ui, |ui| {
             ui.label(RichText::new("Updates").font(font::semibold(16.0)));
             ui.checkbox(
                 &mut app.settings.check_updates,
