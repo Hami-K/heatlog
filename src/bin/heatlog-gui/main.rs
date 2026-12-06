@@ -141,7 +141,7 @@ fn push(series: &mut VecDeque<f64>, value: f64) {
 }
 
 /// A short-lived line of feedback. Status text describes something that
-/// just happened, so it expires rather than sitting on screen claiming a
+/// just happened, so it fades out rather than sitting on screen claiming a
 /// state the app has long since left.
 pub struct Status {
     text: String,
@@ -149,17 +149,35 @@ pub struct Status {
 }
 
 impl Status {
-    const TTL: Duration = Duration::from_secs(12);
+    const TTL: Duration = Duration::from_secs(4);
+    /// The last part of the TTL, over which the text fades.
+    const FADE: Duration = Duration::from_millis(800);
 
-    fn new(text: String) -> Self {
+    pub fn new(text: String) -> Self {
         Self {
             text,
             at: Instant::now(),
         }
     }
 
-    fn get(&self, now: Instant) -> Option<&str> {
+    pub fn get(&self, now: Instant) -> Option<&str> {
         (now.duration_since(self.at) < Self::TTL).then_some(self.text.as_str())
+    }
+
+    /// 1 while fully shown, falling to 0 as it fades out.
+    pub fn alpha(&self, now: Instant) -> f32 {
+        let left = Self::TTL.saturating_sub(now.duration_since(self.at));
+        (left.as_secs_f32() / Self::FADE.as_secs_f32()).min(1.0)
+    }
+
+    /// When the window must draw again for this to fade and disappear:
+    /// nothing else may repaint once the screen is idle.
+    pub fn repaint_in(&self, now: Instant) -> Option<Duration> {
+        let left = Self::TTL.checked_sub(now.duration_since(self.at))?;
+        Some(match left > Self::FADE {
+            true => left - Self::FADE,
+            false => Duration::from_millis(50),
+        })
     }
 }
 
@@ -170,6 +188,7 @@ pub struct RecordingUi {
 }
 
 /// Settings as edited on the Settings page, saved on demand.
+#[derive(Clone, PartialEq)]
 pub struct SettingsDraft {
     pub games: Vec<String>,
     pub new_game: String,
@@ -182,7 +201,6 @@ pub struct SettingsDraft {
     pub temp_source: String,
     pub pawnio_safety_check: bool,
     pub pawnio_if_heatlog_unmaintained: bool,
-    pub saved: Option<String>,
 }
 
 impl SettingsDraft {
@@ -198,7 +216,6 @@ impl SettingsDraft {
             temp_source: cfg.temp_source.clone(),
             pawnio_safety_check: cfg.pawnio_safety_check,
             pawnio_if_heatlog_unmaintained: cfg.pawnio_if_heatlog_unmaintained,
-            saved: None,
         }
     }
 }
@@ -249,6 +266,9 @@ pub struct App {
     /// page can re-scan on a timer without doing it every frame.
     last_probe: Instant,
     pub install_error: Option<String>,
+    /// "Saved", and the settings it was said about: editing them again
+    /// takes it away, rather than leaving it to vouch for new values.
+    pub settings_saved: Option<(Status, SettingsDraft)>,
     install_rx: Option<Receiver<Result<(), String>>>,
     pub theme: theme::Choice,
     /// The Recordings page's search box and filter chip.
@@ -301,6 +321,7 @@ impl App {
             pending_close: false,
             last_probe: Instant::now(),
             install_error: None,
+            settings_saved: None,
             install_rx: None,
             theme,
             list_query: String::new(),
@@ -377,6 +398,13 @@ impl App {
         self.status = Some(Status::new(text.to_string()));
     }
 
+    /// How faded the status line is: 1 until it starts to go.
+    pub fn status_alpha(&self) -> f32 {
+        self.status
+            .as_ref()
+            .map_or(0.0, |s| s.alpha(Instant::now()))
+    }
+
     /// The status line, or nothing once it has had its say.
     pub fn status_text(&self) -> Option<&str> {
         self.status.as_ref().and_then(|s| s.get(Instant::now()))
@@ -405,7 +433,8 @@ impl App {
         cfg.pawnio_if_heatlog_unmaintained = self.settings.pawnio_if_heatlog_unmaintained;
         match heatlog::config::save(&cfg) {
             Ok(()) => {
-                self.settings.saved = Some("Saved".to_string());
+                self.settings_saved =
+                    Some((Status::new("Saved".to_string()), self.settings.clone()));
                 self.send(worker::Cmd::Settings {
                     games: cfg.games,
                     interval_secs: cfg.interval_secs,
@@ -536,6 +565,7 @@ impl App {
                 }
                 worker::Event::Error(e) => self.error = Some(e),
                 worker::Event::Hint(hint) => self.hint = Some(hint),
+                worker::Event::HintResolved => self.hint = None,
             }
         }
     }
@@ -646,6 +676,19 @@ impl eframe::App for App {
         }
         if self.recording.is_some() && self.focused {
             ctx.request_repaint_after(Duration::from_millis(120));
+        }
+        let now = Instant::now();
+        for status in [
+            self.status.as_ref(),
+            self.settings_saved.as_ref().map(|(s, _)| s),
+        ]
+        .into_iter()
+        .flatten()
+        .chain(self.view.as_ref().and_then(|v| v.export_status()))
+        {
+            if let Some(after) = status.repaint_in(now) {
+                ctx.request_repaint_after(after);
+            }
         }
         // While the setup page is open the user is in the middle of
         // installing or starting another app: look again on our own so
@@ -764,6 +807,9 @@ impl App {
             Nav::Page(page) => {
                 self.page = page;
                 self.view = None;
+                // A question asked on one page is not left waiting on another.
+                self.confirm_delete = None;
+                self.confirm_delete_all = false;
             }
             Nav::Open(path) => match view::load_session(&path) {
                 Ok(loaded) => self.view = Some(Box::new(loaded)),
@@ -932,7 +978,7 @@ impl App {
                             egui::Label::new(
                                 RichText::new(status)
                                     .font(theme::font::body(13.0))
-                                    .color(p.muted),
+                                    .color(p.muted.gamma_multiply(self.status_alpha())),
                             )
                             .wrap(),
                         );
@@ -1170,9 +1216,15 @@ mod tests {
         let now = Instant::now();
         assert_eq!(status.get(now), Some("Starting LibreHardwareMonitor..."));
         assert_eq!(
-            status.get(now + Duration::from_secs(5)),
+            status.get(now + Duration::from_secs(2)),
             Some("Starting LibreHardwareMonitor...")
         );
+        assert_eq!(status.alpha(now + Duration::from_secs(2)), 1.0);
+        // Fading, and asking to be drawn again soon so the fade happens.
+        let fading = now + Duration::from_millis(3600);
+        assert!(status.alpha(fading) < 0.6);
+        assert_eq!(status.repaint_in(fading), Some(Duration::from_millis(50)));
         assert_eq!(status.get(now + Duration::from_secs(30)), None);
+        assert_eq!(status.repaint_in(now + Duration::from_secs(30)), None);
     }
 }

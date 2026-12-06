@@ -95,7 +95,8 @@ pub struct Loaded {
     causes: Vec<causes::Cause>,
     charts: Vec<ChartView>,
     tab: Tab,
-    export_status: Option<String>,
+    /// The last export: a success fades, a failure stays until dismissed.
+    export_status: Option<Result<crate::Status, String>>,
     /// Every stretch where the machine held performance back.
     slowdowns: Vec<slowdowns::Slowdown>,
     /// Which one is open, and the snapshot for it. Worked out on the
@@ -223,13 +224,31 @@ pub fn session_view(ui: &mut Ui, loaded: &mut Loaded) -> Action {
                 .on_hover_text("Saves the report as a web page and opens it")
                 .clicked()
             {
-                loaded.export_status = Some(export_html(loaded));
+                loaded.export_status = Some(export_html(loaded).map(crate::Status::new));
             }
         }
     });
-    if let Some(status) = &loaded.export_status {
-        ui.label(kit::muted(ui, status));
-        ui.add_space(8.0);
+    let now = std::time::Instant::now();
+    match &loaded.export_status {
+        Some(Ok(status)) => {
+            if let Some(text) = status.get(now) {
+                let color = pal(ui).muted.gamma_multiply(status.alpha(now));
+                ui.label(RichText::new(text).color(color));
+                ui.add_space(8.0);
+            }
+        }
+        Some(Err(error)) => {
+            let mut dismiss = false;
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(error).color(pal(ui).accent));
+                dismiss = ui.small_button("Dismiss").clicked();
+            });
+            if dismiss {
+                loaded.export_status = None;
+            }
+            ui.add_space(8.0);
+        }
+        None => {}
     }
 
     verdict_banner(ui, loaded);
@@ -1038,7 +1057,14 @@ fn technical_ui(ui: &mut Ui, s: &Summary) {
     });
 }
 
-fn export_html(loaded: &Loaded) -> String {
+impl Loaded {
+    /// A fading export confirmation, for the app to schedule its repaint.
+    pub fn export_status(&self) -> Option<&crate::Status> {
+        self.export_status.as_ref()?.as_ref().ok()
+    }
+}
+
+fn export_html(loaded: &Loaded) -> Result<String, String> {
     let path = loaded.path.with_extension("html");
     match report::html::render(&loaded.session, &loaded.summary)
         .and_then(|html| std::fs::write(&path, html).map_err(Into::into))
@@ -1049,9 +1075,9 @@ fn export_html(loaded: &Loaded) -> String {
                 .args(["/C", "start", ""])
                 .arg(&path)
                 .spawn();
-            format!("Wrote {}", path.display())
+            Ok(format!("Wrote {}", path.display()))
         }
-        Err(e) => format!("Export failed: {e:#}"),
+        Err(e) => Err(format!("Export failed: {e:#}")),
     }
 }
 

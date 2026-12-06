@@ -538,14 +538,17 @@ pub fn temp_setup(ui: &mut egui::Ui, app: &mut App) -> Option<Nav> {
         });
         if let Some(error) = app
             .install_error
-            .as_ref()
+            .clone()
             .filter(|_| app.installing.is_none())
         {
             ui.label(
                 RichText::new("Automatic install didn't work - download HWiNFO from its official site instead.")
                     .color(pal(ui).amber),
             );
-            ui.label(RichText::new(error).weak().small());
+            ui.label(RichText::new(&error).weak().small());
+            if ui.small_button("Dismiss").clicked() {
+                app.install_error = None;
+            }
             if ui
                 .button(format!(
                     "{}  Open hwinfo.com download page",
@@ -593,7 +596,8 @@ pub fn temp_setup(ui: &mut egui::Ui, app: &mut App) -> Option<Nav> {
             app.set_status("Looking for a temperature source...");
         }
         if let Some(status) = app.status_text() {
-            ui.label(RichText::new(status).weak());
+            let color = pal(ui).muted.gamma_multiply(app.status_alpha());
+            ui.label(RichText::new(status).color(color));
         }
     });
     nav
@@ -684,7 +688,7 @@ fn pawnio_card(ui: &mut egui::Ui, app: &mut App) {
                 });
                 if let Some(error) = app
                     .install_error
-                    .as_ref()
+                    .clone()
                     .filter(|_| app.installing.is_none())
                 {
                     ui.label(
@@ -694,7 +698,10 @@ fn pawnio_card(ui: &mut egui::Ui, app: &mut App) {
                         )
                         .color(pal(ui).amber),
                     );
-                    ui.label(RichText::new(error).weak().small());
+                    ui.label(RichText::new(&error).weak().small());
+                    if ui.small_button("Dismiss").clicked() {
+                        app.install_error = None;
+                    }
                 }
             }
             PawnIo::Blocked(reason) => {
@@ -1110,8 +1117,14 @@ pub fn settings(ui: &mut egui::Ui, app: &mut App) -> Option<Nav> {
             {
                 app.save_settings();
             }
-            if let Some(saved) = &app.settings.saved {
-                ui.label(RichText::new(saved).weak());
+            // Only while it is still true: an edit since saving takes it away.
+            if let Some((status, saved_as)) = &app.settings_saved {
+                if let Some(text) = status.get(std::time::Instant::now()) {
+                    if *saved_as == app.settings {
+                        let alpha = status.alpha(std::time::Instant::now());
+                        ui.label(RichText::new(text).color(p.green.gamma_multiply(alpha)));
+                    }
+                }
             }
         });
     }

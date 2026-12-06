@@ -59,6 +59,9 @@ pub enum Event {
     RecordingDiscarded,
     Error(String),
     Hint(String),
+    /// What the last hint was about has come right, or is being looked at
+    /// again; it should not stay on screen.
+    HintResolved,
 }
 
 pub fn spawn(ctx: egui::Context) -> (Sender<Cmd>, Receiver<Event>) {
@@ -167,7 +170,10 @@ fn run(ctx: egui::Context, cmds: Receiver<Cmd>, events: Sender<Event>) {
                     }
                     sensors.reprobe_temp(&cfg);
                     temp_worked = false;
-                    hinted = false;
+                    if hinted {
+                        hinted = false;
+                        send(Event::HintResolved);
+                    }
                     send(info(&sensors, &cfg));
                 }
                 Ok(Cmd::Settings {
@@ -202,7 +208,13 @@ fn run(ctx: egui::Context, cmds: Receiver<Cmd>, events: Sender<Event>) {
 
         let sample = sensors.read_sample();
         match sample.cpu_temp_c {
-            Some(_) => temp_worked = true,
+            Some(_) => {
+                temp_worked = true;
+                if hinted {
+                    hinted = false;
+                    send(Event::HintResolved);
+                }
+            }
             None if temp_worked && !hinted => {
                 hinted = true;
                 // HWiNFO's free version switches shared memory off after
