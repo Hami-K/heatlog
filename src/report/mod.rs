@@ -395,15 +395,15 @@ fn analyze_cpu(samples: &[Sample], offsets: &[u64], interval: u64) -> CpuSummary
 
 /// Which verdict colour the session earns. Thermal throttling is the red
 /// case; power-limit throttling, estimated CPU drops, or merely running hot
-/// are amber. A quiet session where the CPU check could not run (it needs
-/// sustained load) is grey ("na"), not green — "nothing found" is not
+/// are amber. A quiet session with too little load to check (the CPU check
+/// needs sustained CPU load; the GPU check a busy GPU that reports) is grey ("na"), not green — "nothing found" is not
 /// "all clear".
 fn verdict_level(
     thermal_episodes: usize,
     other_episodes: usize,
     cpu_estimated: usize,
     gpu_peak_c: Option<f64>,
-    cpu_check_ran: bool,
+    load_checked: bool,
     gpu_throttle_known: bool,
 ) -> &'static str {
     if thermal_episodes > 0 {
@@ -413,7 +413,7 @@ fn verdict_level(
     } else if !gpu_throttle_known {
         // The GPU cannot say whether it slowed down, so neither can we.
         "na"
-    } else if cpu_check_ran {
+    } else if load_checked {
         "good"
     } else {
         "na"
@@ -457,12 +457,18 @@ pub fn verdict_lines(s: &Summary) -> (&'static str, Vec<String>) {
         .map(|t| t.peak);
     // No GPU at all leaves the GPU question open rather than unanswerable.
     let gpu_throttle_known = s.gpu.as_ref().is_none_or(|g| g.throttle.is_some());
+    // A game that loads the GPU but not the CPU (most of them) is still a
+    // real check, as long as the GPU says when it slows down.
+    let gpu_checked = s
+        .gpu
+        .as_ref()
+        .is_some_and(|g| g.throttle.is_some() && g.util_pct.avg >= 50.0);
     let class = verdict_level(
         thermal,
         other,
         cpu_est,
         gpu_peak,
-        s.cpu.throttle.is_some(),
+        s.cpu.throttle.is_some() || gpu_checked,
         gpu_throttle_known,
     );
 
@@ -969,6 +975,20 @@ mod tests {
     }
 
     /// A calm session whose GPU either can or cannot report throttling.
+    #[test]
+    fn a_game_that_loads_only_the_gpu_is_still_checked() {
+        // Siege: GPU flat out and reporting no slowdowns, the CPU at a
+        // third, too light for the CPU check. That is a clean session,
+        // not "not enough load".
+        let mut s = quiet_summary(Some(Vec::new()));
+        s.cpu.throttle = None;
+        s.gpu.as_mut().unwrap().util_pct.avg = 96.0;
+        assert_eq!(verdict(&s).0, "good");
+        // An idle GPU still is not.
+        s.gpu.as_mut().unwrap().util_pct.avg = 20.0;
+        assert_eq!(verdict(&s).0, "na");
+    }
+
     fn quiet_summary(throttle: Option<Vec<Throttle>>) -> Summary {
         let series = |v: f64| Series {
             avg: v,
