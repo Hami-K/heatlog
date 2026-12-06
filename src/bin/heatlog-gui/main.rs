@@ -37,6 +37,7 @@ fn main() -> Result<(), eframe::Error> {
     // Left behind by an in-app update: Windows cannot delete a running
     // program, so the previous version is removed on the next start.
     heatlog::update::clean_old_files();
+    refresh_installed_icon();
     set_app_user_model_id();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -55,6 +56,28 @@ fn main() -> Result<(), eframe::Error> {
         options,
         Box::new(|cc| Ok(Box::new(App::new(cc)))),
     )
+}
+
+/// The installer's shortcuts and the "Installed apps" entry show the
+/// heatlog.ico beside the exe, but an in-app update replaces only the exes.
+/// This keeps that file in step with the icon built into this exe, and
+/// asks Windows to refresh its icon cache, which is keyed by path and
+/// would otherwise go on showing the old picture.
+fn refresh_installed_icon() {
+    const ICON: &[u8] = include_bytes!("../../../installer/heatlog.ico");
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let ico = exe.with_file_name("heatlog.ico");
+    // Only an installed copy has one; a portable exe has nothing to fix.
+    if ico.is_file()
+        && std::fs::read(&ico).ok().as_deref() != Some(ICON)
+        && std::fs::write(&ico, ICON).is_ok()
+    {
+        let _ = std::process::Command::new("ie4uinit.exe")
+            .arg("-show")
+            .spawn();
+    }
 }
 
 /// Tells Windows which app this window belongs to. Without it the taskbar

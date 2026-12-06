@@ -51,4 +51,7 @@ Name: "{autoprograms}\heatlog"; Filename: "{app}\heatlog-gui.exe"; IconFilename:
 Name: "{autodesktop}\heatlog"; Filename: "{app}\heatlog-gui.exe"; IconFilename: "{app}\heatlog.ico"; AppUserModelID: "HamiKhatri.heatlog"; Tasks: desktopicon
 
 [Run]
+; Windows caches icons by path; an upgrade that changes the icon would
+; otherwise keep showing the old one in shortcuts and jump lists.
+Filename: "{sys}\ie4uinit.exe"; Parameters: "-show"; Flags: runhidden nowait
 Filename: "{app}\heatlog-gui.exe"; Description: "Start heatlog"; Flags: nowait postinstall skipifsilent
