@@ -849,7 +849,11 @@ impl App {
                 self.confirm_delete_all = false;
             }
             Nav::Open(path) => match view::load_session(&path) {
-                Ok(loaded) => self.view = Some(Box::new(loaded)),
+                Ok(mut loaded) => {
+                    loaded.pattern = (loaded.summary.game.as_deref())
+                        .and_then(|game| self.recordings.pattern(game));
+                    self.view = Some(Box::new(loaded));
+                }
                 Err(e) => self.error = Some(format!("{e:#}")),
             },
         }

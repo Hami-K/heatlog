@@ -109,6 +109,8 @@ pub struct Loaded {
     open: Option<usize>,
     moment: Option<slowdowns::Moment>,
     confirm_delete: bool,
+    /// What keeps happening in this game across recordings, if anything.
+    pub pattern: Option<String>,
 }
 
 pub fn load_session(path: &Path) -> anyhow::Result<Loaded> {
@@ -162,6 +164,7 @@ pub fn load_session(path: &Path) -> anyhow::Result<Loaded> {
         open: None,
         moment: None,
         confirm_delete: false,
+        pattern: None,
     })
 }
 
@@ -325,6 +328,17 @@ fn verdict_banner(ui: &mut Ui, loaded: &Loaded) {
                             )
                             .wrap(),
                         );
+                    }
+                    if let Some(pattern) = &loaded.pattern {
+                        ui.add_space(6.0);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(RichText::new(icons::REPEAT).color(p.muted));
+                            ui.label(
+                                RichText::new(pattern)
+                                    .font(font::medium(15.0))
+                                    .color(p.text),
+                            );
+                        });
                     }
                     let chips = banner_chips(loaded, p);
                     if !chips.is_empty() {
@@ -1095,7 +1109,7 @@ impl Loaded {
 
 fn export_html(loaded: &Loaded) -> Result<String, String> {
     let path = loaded.path.with_extension("html");
-    match report::html::render(&loaded.session, &loaded.summary)
+    match report::html::render(&loaded.session, &loaded.summary, loaded.pattern.as_deref())
         .and_then(|html| std::fs::write(&path, html).map_err(Into::into))
     {
         Ok(()) => {

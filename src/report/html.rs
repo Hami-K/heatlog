@@ -18,7 +18,8 @@ const MARGIN_R: f64 = 12.0;
 const MARGIN_T: f64 = 10.0;
 const MARGIN_B: f64 = 26.0;
 
-pub fn render(session: &Session, summary: &Summary) -> Result<String> {
+/// `pattern` is what keeps happening in this game across recordings, if anything.
+pub fn render(session: &Session, summary: &Summary, pattern: Option<&str>) -> Result<String> {
     let duration = summary.duration_secs as f64;
     let mut charts_html = String::new();
     for chart in charts::build(session, summary) {
@@ -39,7 +40,7 @@ pub fn render(session: &Session, summary: &Summary) -> Result<String> {
          <title>heatlog {started}</title><style>{CSS}</style></head><body>\n\
          <h1>heatlog session</h1>\n\
          <p class=\"meta\">{meta}</p>\n\
-         <div class=\"verdict {verdict_class}\">{verdict_text}</div>\n\
+         <div class=\"verdict {verdict_class}\">{verdict_text}</div>\n{pattern}\
          <details><summary>What is throttling?</summary><p>When a chip gets too hot \
          or draws more power than its limit allows, it protects itself by slowing \
          down. That is throttling. A little is normal in a thin laptop; a lot means \
@@ -52,6 +53,8 @@ pub fn render(session: &Session, summary: &Summary) -> Result<String> {
          {JS}</body></html>\n",
         started = summary.started.format("%Y-%m-%d %H:%M"),
         meta = meta_line(summary),
+        // Game names are file names, which cannot hold < or >.
+        pattern = pattern.map_or(String::new(), |p| format!("<p class=\"pattern\">{p}</p>\n")),
         headline = headline(summary),
         causes = causes_html(&report::causes::causes(session, summary)),
         technical = technical(summary),
@@ -444,6 +447,7 @@ font-size:15px}\
 .verdict.warn{background:var(--warn-bg);border-color:var(--warn-bd)}\
 .verdict.bad{background:var(--bad-bg);border-color:var(--bad-bd)}\
 .verdict.na{background:var(--na-bg);border-color:var(--muted)}\
+.pattern{margin:-4px 0 12px;font-weight:600}\
 .facts{margin:10px 0;padding-left:20px}\
 details{margin:10px 0}summary{cursor:pointer;color:var(--muted)}\
 details[open] summary{margin-bottom:6px}\

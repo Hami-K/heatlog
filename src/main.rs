@@ -81,9 +81,15 @@ fn main() -> Result<()> {
             let path = resolve_session(&cfg, session.as_deref())?;
             let session = session::read(&path)?;
             let summary = report::analyze(&session)?;
+            let pattern = session.meta.game.as_deref().and_then(|game| {
+                let title = game.strip_suffix(".exe").unwrap_or(game);
+                let visits = report::patterns::visits_in(&cfg.sessions_dir().ok()?);
+                report::patterns::pattern(&visits, game, title)
+            });
             if html || open {
                 let out = path.with_extension("html");
-                std::fs::write(&out, report::html::render(&session, &summary)?)?;
+                let page = report::html::render(&session, &summary, pattern.as_deref())?;
+                std::fs::write(&out, page)?;
                 println!("Wrote {}", out.display());
                 if open {
                     // `start` must go through cmd; the empty "" is its window title.
@@ -94,6 +100,9 @@ fn main() -> Result<()> {
                 }
             } else {
                 report::print(&summary);
+                if let Some(pattern) = &pattern {
+                    println!("\n{pattern}");
+                }
                 report::print_causes(&report::causes::causes(&session, &summary));
             }
             Ok(())

@@ -67,7 +67,10 @@ temperatures, frame rate, verdict and an activity sparkline](docs/recordings-lig
    timeline with each slowdown marked, and what may have caused each one.
    **Compare** puts two recordings side by side, e.g. before and after a
    cooling pad: both verdicts, the numbers with the difference, and both
-   timelines on one chart.
+   timelines on one chart. Once a game has three or more recordings of at
+   least five minutes, heatlog points out what keeps happening, e.g. "In 4
+   of your last 5 Siege sessions the GPU slowed down after about 20
+   minutes", on the Recordings page and in that game's reports.
 
 CPU temperature and FPS need heatlog to run as administrator; Settings can
 restart it that way, and heatlog never elevates on its own. Everything else

@@ -8,7 +8,7 @@ use chrono::{DateTime, Local};
 use eframe::egui::{self, Align2, Color32, Rect, RichText, Sense, Stroke, Ui};
 use egui_phosphor::regular as icons;
 
-use heatlog::report::{self, fmt_time, slowdowns};
+use heatlog::report::{self, fmt_time, patterns, slowdowns};
 use heatlog::session;
 
 use crate::kit;
@@ -30,6 +30,8 @@ pub struct RowExtra {
     pub gpu_throttle_known: bool,
     /// Average frames per second, for sessions recorded with PresentMon.
     pub avg_fps: Option<f64>,
+    /// The session as a per-game pattern sees it, when it was of a game.
+    pub visit: Option<patterns::Visit>,
 }
 
 pub struct Row {
@@ -100,6 +102,7 @@ impl Recordings {
                         slowdowns: Vec::new(),
                         gpu_throttle_known: true,
                         avg_fps: None,
+                        visit: None,
                     });
                 if tx.send((i, extra)).is_err() {
                     return;
@@ -113,6 +116,15 @@ impl Recordings {
             error: None,
             bytes,
         }
+    }
+
+    /// What keeps happening in `game`, once every row is analysed.
+    pub fn pattern(&self, game: &str) -> Option<String> {
+        let mut visits = Vec::new();
+        for row in &self.rows {
+            visits.extend(row.extra.as_ref()?.visit.clone());
+        }
+        patterns::pattern(&visits, game, &names::display_name(game))
     }
 
     pub fn drain(&mut self) {
@@ -146,6 +158,7 @@ fn analyze(s: &session::Session) -> Option<RowExtra> {
     };
     let step = (series.len() / 60).max(1);
     let duration = summary.duration_secs.max(1) as f32;
+    let found = slowdowns::find(s, &summary);
     Some(RowExtra {
         class: report::verdict(&summary).0,
         gpu_peak_c: summary
@@ -155,12 +168,13 @@ fn analyze(s: &session::Session) -> Option<RowExtra> {
             .map(|t| t.peak),
         cpu_peak_c: summary.cpu_temp.as_ref().map(|t| t.peak),
         spark: series.iter().step_by(step).copied().collect(),
-        slowdowns: slowdowns::find(s, &summary)
+        slowdowns: found
             .iter()
             .map(|d| (d.start_secs as f32 / duration, d.end_secs as f32 / duration))
             .collect(),
         gpu_throttle_known: summary.gpu.as_ref().is_none_or(|g| g.throttle.is_some()),
         avg_fps: summary.fps.as_ref().map(|f| f.avg_fps),
+        visit: patterns::visit_of(s, &summary, &found),
     })
 }
 
@@ -362,6 +376,7 @@ pub fn recordings(ui: &mut Ui, app: &mut App) {
 
     filter_chips(ui, app);
     ui.add_space(GAP);
+    pattern_card(ui, app);
 
     let shown: Vec<usize> = (0..count)
         .filter(|&i| {
@@ -434,6 +449,37 @@ pub fn recordings(ui: &mut Ui, app: &mut App) {
             app.picking = None;
         }
     }
+}
+
+/// What keeps happening per game, for the games the filter shows.
+fn pattern_card(ui: &mut Ui, app: &App) {
+    let mut games: Vec<&str> = Vec::new();
+    for row in &app.recordings.rows {
+        if let Some(game) = row.game.as_deref() {
+            if app.list_filter.keeps(row) && !games.contains(&game) {
+                games.push(game);
+            }
+        }
+    }
+    let lines: Vec<String> = games
+        .iter()
+        .filter_map(|g| app.recordings.pattern(g))
+        .collect();
+    if lines.is_empty() {
+        return;
+    }
+    let p = pal(ui);
+    kit::card(ui, |ui| {
+        kit::eyebrow(ui, "Patterns");
+        for line in lines {
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(icons::REPEAT).color(p.muted));
+                ui.label(RichText::new(line).font(font::medium(15.0)).color(p.text));
+            });
+        }
+    });
+    ui.add_space(GAP);
 }
 
 fn filter_chips(ui: &mut Ui, app: &mut App) {
@@ -715,6 +761,7 @@ mod tests {
             slowdowns: vec![(0.1, 0.2); slowdowns],
             gpu_throttle_known: known,
             avg_fps: None,
+            visit: None,
         }
     }
 

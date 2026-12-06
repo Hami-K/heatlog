@@ -1,6 +1,7 @@
 pub mod causes;
 pub mod charts;
 pub mod html;
+pub mod patterns;
 pub mod slowdowns;
 
 use std::collections::BTreeSet;
