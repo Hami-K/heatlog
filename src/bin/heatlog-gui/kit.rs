@@ -624,6 +624,14 @@ mod tests {
         let (rows, cols, w) = flow_layout(956.0, 6, 200.0);
         assert_eq!((rows, cols), (2, 3));
         assert!(w >= 200.0);
+        // More cards than one row holds wrap in full rows of four: 8 make
+        // 4 + 4, 12 make three rows of four.
+        let rows_cols = |count| {
+            let (rows, cols, _) = flow_layout(956.0, count, 200.0);
+            (rows, cols)
+        };
+        assert_eq!(rows_cols(8), (2, 4));
+        assert_eq!(rows_cols(12), (3, 4));
         // A narrow window wraps as before.
         assert_eq!(flow_layout(560.0, 5, 200.0).0, 3);
         // Five cards that need more than a squeeze: 3 + 2, not 4 + 1.
