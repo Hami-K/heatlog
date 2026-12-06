@@ -287,6 +287,7 @@ fn cpu_headroom(ui: &mut Ui, app: &App) -> Option<Nav> {
         Some(c) => {
             let (bold, rest) = headroom_sentence("CPU", c, throttle, limit);
             Column {
+                stale: app.stale.contains("cpu_temp"),
                 label: "CPU package".to_string(),
                 pill: Some(heat_state(c, throttle, p)),
                 celsius: Some(c),
@@ -318,8 +319,13 @@ fn cpu_headroom(ui: &mut Ui, app: &App) -> Option<Nav> {
     nav
 }
 
+/// How faint a reading held over from an earlier sample is drawn.
+const STALE_OPACITY: f32 = 0.4;
+
 /// One column of the headroom card.
 struct Column {
+    /// Held over from an earlier sample: drawn greyed.
+    stale: bool,
     label: String,
     pill: Option<(&'static str, Color32)>,
     celsius: Option<f64>,
@@ -332,6 +338,7 @@ struct Column {
 impl Column {
     fn missing(label: &str, missing: &'static str, why: &str) -> Self {
         Self {
+            stale: false,
             label: label.to_string(),
             pill: None,
             celsius: None,
@@ -364,12 +371,19 @@ fn heat_column(ui: &mut Ui, c: &Column) {
         ui.allocate_ui(egui::vec2((width - room).max(60.0), 20.0), |ui| {
             kit::eyebrow(ui, &c.label);
         });
-        if let Some((word, color)) = c.pill {
+        let pill = match c.stale {
+            true => c.pill.map(|_| ("Waiting for a reading", p.muted)),
+            false => c.pill,
+        };
+        if let Some((word, color)) = pill {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 kit::pill(ui, color, word, true);
             });
         }
     });
+    if c.stale {
+        ui.multiply_opacity(STALE_OPACITY);
+    }
     row(ui, 78.0, &mut |ui| match c.celsius {
         Some(celsius) => {
             ui.spacing_mut().item_spacing.x = 8.0;
@@ -392,6 +406,10 @@ fn heat_column(ui: &mut Ui, c: &Column) {
     kit::heat_bar(ui, c.celsius);
     ui.add_space(10.0);
     sentence(ui, &c.bold, &c.rest);
+    // Back to full strength for whatever this column is followed by.
+    if c.stale {
+        ui.set_opacity(1.0);
+    }
 }
 
 /// A sentence with its first words set in bold.
@@ -474,6 +492,8 @@ fn gpu_section(ui: &mut Ui, app: &App, info: &GpuInfo, sample: Option<&GpuSample
                 (false, None) => ("Running cool", p.green),
             };
             Column {
+                stale: app.stale.contains(if first { "gpu" } else { "gpu2" })
+                    || (first && app.stale.contains("gpu.temp")),
                 label,
                 pill: Some(pill),
                 celsius: Some(c),
@@ -535,6 +555,8 @@ struct Metric<'a> {
     unit: &'static str,
     detail: String,
     graph: Graph<'a>,
+    /// Held over from an earlier sample: drawn greyed.
+    stale: bool,
 }
 
 /// One card per reading this machine actually reports. A sensor that is
@@ -548,6 +570,7 @@ fn metric_cards(ui: &mut Ui, app: &App) {
     let mut cards = vec![
         Metric {
             label: "CPU usage".to_string(),
+            stale: false,
             value: format!("{:.0}", app.smooth(|s| s.cpu.usage_pct)),
             unit: "%",
             detail: format!("across {threads} threads"),
@@ -555,6 +578,7 @@ fn metric_cards(ui: &mut Ui, app: &App) {
         },
         Metric {
             label: "CPU speed".to_string(),
+            stale: false,
             value: format!(
                 "{:.2}",
                 app.smooth(
@@ -574,6 +598,7 @@ fn metric_cards(ui: &mut Ui, app: &App) {
     if s.gpu.is_some() {
         cards.push(Metric {
             label: "GPU usage".to_string(),
+            stale: app.stale.contains("gpu"),
             value: format!(
                 "{:.0}",
                 app.smooth(|s| s.gpu.as_ref().map_or(0.0, |g| g.util_pct as f32))
@@ -586,6 +611,7 @@ fn metric_cards(ui: &mut Ui, app: &App) {
     if s.gpu2.is_some() {
         cards.push(Metric {
             label: "GPU 2 usage".to_string(),
+            stale: app.stale.contains("gpu2"),
             value: format!(
                 "{:.0}",
                 app.smooth(|s| s.gpu2.as_ref().map_or(0.0, |g| g.util_pct as f32))
@@ -599,6 +625,7 @@ fn metric_cards(ui: &mut Ui, app: &App) {
     let used_gb = app.smooth(|s| s.ram_used_mib as f32 / 1024.0);
     cards.push(Metric {
         label: "Memory".to_string(),
+        stale: false,
         value: format!("{used_gb:.1}"),
         unit: "GB",
         detail: if total_gb > 0.0 {
@@ -619,6 +646,7 @@ fn metric_cards(ui: &mut Ui, app: &App) {
     if s.gpu.as_ref().is_some_and(|g| g.core_mhz.is_some()) {
         cards.push(Metric {
             label: "GPU speed".to_string(),
+            stale: app.stale.contains("gpu"),
             value: format!(
                 "{:.2}",
                 app.smooth(
@@ -633,6 +661,7 @@ fn metric_cards(ui: &mut Ui, app: &App) {
     if s.gpu.as_ref().is_some_and(|g| g.power_w.is_some()) {
         cards.push(Metric {
             label: "GPU power".to_string(),
+            stale: app.stale.contains("gpu"),
             value: format!(
                 "{:.0}",
                 app.smooth(|s| s.gpu.as_ref().and_then(|g| g.power_w).unwrap_or(0.0) as f32)
@@ -649,6 +678,7 @@ fn metric_cards(ui: &mut Ui, app: &App) {
     if s.fastest_fan().is_some() {
         cards.push(Metric {
             label: "Fans".to_string(),
+            stale: app.stale.contains("fans"),
             value: format!("{:.0}", app.smooth(|s| s.fastest_fan().unwrap_or(0) as f32)),
             unit: "rpm",
             detail: "fastest fan".to_string(),
@@ -661,8 +691,16 @@ fn metric_cards(ui: &mut Ui, app: &App) {
         kit::card_in(ui, rect, |ui| {
             kit::eyebrow(ui, &card.label);
             ui.add_space(4.0);
+            if card.stale {
+                ui.multiply_opacity(STALE_OPACITY);
+            }
             kit::value(ui, &card.value, card.unit, 30.0);
-            kit::clipped(ui, kit::muted(ui, &card.detail));
+            let detail = if card.stale {
+                "waiting for a reading"
+            } else {
+                &card.detail
+            };
+            kit::clipped(ui, kit::muted(ui, detail));
             let area = ui.max_rect();
             let graph = egui::Rect::from_min_max(
                 egui::pos2(area.left(), area.bottom() - 30.0),

@@ -26,7 +26,7 @@ pub struct GpuInfo {
 /// One reading; also the on-disk sample format. Everything an interface may
 /// not be able to tell us is optional, because a GPU that cannot report a
 /// temperature must read as "not reported" and never as 0 °C.
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct GpuSample {
     pub util_pct: u32,
     pub vram_used_mib: u64,

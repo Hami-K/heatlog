@@ -4,6 +4,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod chart;
+mod hold;
 mod kit;
 mod names;
 mod overview;
@@ -231,6 +232,10 @@ pub struct App {
     /// gauges glide between the two instead of jumping.
     pub prev: Option<Sample>,
     pub sample_at: Instant,
+    /// Readings `latest` carries over from an earlier sample because they
+    /// dropped out for a moment: shown greyed (see [`hold`]).
+    pub stale: std::collections::HashSet<&'static str>,
+    seen: hold::Seen,
     /// Whether the window has focus; drives how often it repaints.
     pub focused: bool,
     pub hist: History,
@@ -332,6 +337,8 @@ impl App {
             status: (pruned > 0).then(|| Status::new(format!("Deleted {pruned} old recording(s)"))),
             info: None,
             latest: None,
+            stale: Default::default(),
+            seen: Default::default(),
             prev: None,
             sample_at: Instant::now(),
             focused: true,
@@ -542,9 +549,16 @@ impl App {
                     if let Some(rec) = &mut self.recording {
                         rec.samples += 1;
                     }
+                    let mut sample = *sample;
+                    self.stale = hold::hold(
+                        &mut sample,
+                        self.latest.as_ref(),
+                        &mut self.seen,
+                        Instant::now(),
+                    );
                     self.prev = self.latest.take();
                     self.sample_at = Instant::now();
-                    self.latest = Some(*sample);
+                    self.latest = Some(sample);
                 }
                 worker::Event::RecordingStarted { game } => {
                     self.status = None;
