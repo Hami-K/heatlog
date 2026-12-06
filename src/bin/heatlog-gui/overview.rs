@@ -511,7 +511,7 @@ fn metric_cards(ui: &mut Ui, app: &App) {
                 app.smooth(|s| s.gpu.as_ref().map_or(0.0, |g| g.util_pct as f32))
             ),
             unit: "%",
-            detail: names[0].clone().unwrap_or_default(),
+            detail: names[0].as_deref().map(names::plain).unwrap_or_default(),
             graph: Graph::Spark(&app.hist.gpu_util_pct, 100.0, p.amber),
         });
     }
@@ -523,7 +523,7 @@ fn metric_cards(ui: &mut Ui, app: &App) {
                 app.smooth(|s| s.gpu2.as_ref().map_or(0.0, |g| g.util_pct as f32))
             ),
             unit: "%",
-            detail: names[1].clone().unwrap_or_default(),
+            detail: names[1].as_deref().map(names::plain).unwrap_or_default(),
             graph: Graph::Spark(&app.hist.gpu2_util_pct, 100.0, p.amber),
         });
     }
@@ -534,10 +534,7 @@ fn metric_cards(ui: &mut Ui, app: &App) {
         value: format!("{used_gb:.1}"),
         unit: "GB",
         detail: if total_gb > 0.0 {
-            format!(
-                "of {total_gb:.1} GB · {:.0}% in use",
-                100.0 * used_gb / total_gb
-            )
+            format!("{:.0}% of {total_gb:.1} GB", 100.0 * used_gb / total_gb)
         } else {
             "in use".to_string()
         },

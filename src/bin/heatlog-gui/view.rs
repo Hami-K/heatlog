@@ -393,7 +393,7 @@ fn summary_cards(ui: &mut Ui, loaded: &Loaded) {
             "Stutters",
             fps.stutters.to_string(),
             "",
-            "frames over 2.5× the usual time".to_string(),
+            "over 2.5× the usual".to_string(),
         ));
     }
     if let Some(t) = s.gpu.as_ref().and_then(|g| g.temp_c.as_ref()) {
@@ -407,13 +407,13 @@ fn summary_cards(ui: &mut Ui, loaded: &Loaded) {
     let slowed: u64 = loaded.slowdowns.iter().map(|d| d.seconds).sum();
     let share = 100.0 * slowed as f64 / s.duration_secs.max(1) as f64;
     cards.push((
-        "Time slowed down",
+        "Slowed down",
         fmt_time(slowed),
         "",
         match (slowed, loaded.verdict_class) {
-            (0, "na") => "too little load to judge".to_string(),
+            (0, "na") => "too little load".to_string(),
             (0, _) => "none found".to_string(),
-            _ => format!("{share:.1}% of the session"),
+            _ => format!("{share:.1}% of session"),
         },
     ));
     if let Some(fan) = &s.fan_rpm {

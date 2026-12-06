@@ -40,6 +40,17 @@ pub fn display_name(game: &str) -> String {
     }
 }
 
+/// A hardware name without trademark marks: "Intel(R) Iris(R) Xe
+/// Graphics" reads as "Intel Iris Xe Graphics" where room is short.
+pub fn plain(name: &str) -> String {
+    ["(R)", "(r)", "(TM)", "(tm)", "®", "™"]
+        .iter()
+        .fold(name.to_string(), |s, mark| s.replace(mark, ""))
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// The title of a recording: its game, or the desktop.
 pub fn session_title(game: Option<&str>) -> String {
     game.map(display_name)
@@ -79,6 +90,19 @@ mod tests {
         assert_eq!(display_name("GTA5.exe"), "GTA5");
         assert_eq!(display_name("eldenring_x64.EXE"), "eldenring x64");
         assert_eq!(display_name(".exe"), ".exe");
+    }
+
+    #[test]
+    fn trademark_marks_are_dropped() {
+        assert_eq!(
+            plain("Intel(R) Iris(R) Xe Graphics"),
+            "Intel Iris Xe Graphics"
+        );
+        assert_eq!(
+            plain("13th Gen Intel(R) Core(TM) i9-13900H"),
+            "13th Gen Intel Core i9-13900H"
+        );
+        assert_eq!(plain("NVIDIA GeForce RTX 4060"), "NVIDIA GeForce RTX 4060");
     }
 
     #[test]

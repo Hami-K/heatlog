@@ -46,9 +46,25 @@ pub fn card_in<R>(ui: &mut Ui, rect: Rect, add: impl FnOnce(&mut Ui) -> R) -> R 
     add(&mut child)
 }
 
-/// Cards in rows: each at least `min_width`, the columns sharing the row
-/// evenly, rows balanced (5 cards make 3 + 2, not 4 + 1). When the
-/// window narrows, a card moves to the next row rather than shrinking.
+/// How cards share a width: (rows, columns, card width). Each card wants
+/// `min_width`, but may squeeze to [`SQUEEZE`] of it when that keeps every
+/// card on one row: one row reads better than a row and a stray card.
+/// Otherwise cards wrap, and rows stay balanced (5 make 3 + 2, not 4 + 1).
+pub fn flow_layout(width: f32, count: usize, min_width: f32) -> (usize, usize, f32) {
+    let fits = |w: f32| (((width + GAP) / (w + GAP)).floor() as usize).clamp(1, count.max(1));
+    let rows = match fits(min_width * SQUEEZE) >= count {
+        true => 1,
+        false => count.div_ceil(fits(min_width)),
+    };
+    let cols = count.div_ceil(rows.max(1)).max(1);
+    (rows, cols, (width - GAP * (cols - 1) as f32) / cols as f32)
+}
+
+/// How far below its preferred width a card may go to stay on one row.
+pub const SQUEEZE: f32 = 0.84;
+
+/// Cards in rows, laid out by [`flow_layout`]. When the window narrows, a
+/// card moves to the next row rather than shrinking past the squeeze.
 pub fn flow(
     ui: &mut Ui,
     count: usize,
@@ -60,10 +76,7 @@ pub fn flow(
         return;
     }
     let width = ui.available_width();
-    let fit = (((width + GAP) / (min_width + GAP)).floor() as usize).clamp(1, count);
-    let rows = count.div_ceil(fit);
-    let cols = count.div_ceil(rows);
-    let cell_w = (width - GAP * (cols - 1) as f32) / cols as f32;
+    let (rows, cols, cell_w) = flow_layout(width, count, min_width);
     for row in 0..rows {
         let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), Sense::hover());
         for col in 0..cols {
@@ -595,6 +608,27 @@ pub fn readout(
 #[cfg(test)]
 mod tests {
     use super::nice_ticks;
+
+    #[test]
+    fn cards_stay_on_one_row_when_a_small_squeeze_allows() {
+        use super::flow_layout;
+        // The Overview at 1280 px: about 956 px for cards.
+        let (rows, cols, w) = flow_layout(956.0, 4, 200.0);
+        assert_eq!((rows, cols), (1, 4));
+        assert!(w >= 200.0);
+        // FPS makes five: squeezed onto one row rather than 3 + 2.
+        let (rows, cols, w) = flow_layout(956.0, 5, 200.0);
+        assert_eq!((rows, cols), (1, 5));
+        assert!(w >= 200.0 * super::SQUEEZE);
+        // Six do not fit even squeezed: balanced rows, full width again.
+        let (rows, cols, w) = flow_layout(956.0, 6, 200.0);
+        assert_eq!((rows, cols), (2, 3));
+        assert!(w >= 200.0);
+        // A narrow window wraps as before.
+        assert_eq!(flow_layout(560.0, 5, 200.0).0, 3);
+        // Five cards that need more than a squeeze: 3 + 2, not 4 + 1.
+        assert_eq!(flow_layout(800.0, 5, 200.0), (2, 3, (800.0 - 32.0) / 3.0));
+    }
 
     #[test]
     fn axis_ticks_land_on_round_numbers() {
