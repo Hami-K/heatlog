@@ -412,34 +412,34 @@ pub fn link(ui: &mut Ui, text: &str) -> Response {
 
 // ----------------------------------------------------------------- bars
 
-/// The grey striped bar that stands where a reading would be when a
-/// sensor reports nothing: visibly a gap, not a zero.
-pub fn hatched_bar(ui: &mut Ui) {
-    let p = pal(ui);
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 10.0), Sense::hover());
-    let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 5.0, p.track);
-    let stroke = Stroke::new(2.0_f32, p.border);
-    let mut x = rect.left() + rect.height();
-    while x < rect.right() - rect.height() {
-        painter.line_segment(
-            [
-                egui::pos2(x, rect.bottom()),
-                egui::pos2(x + rect.height(), rect.top()),
-            ],
-            stroke,
-        );
-        x += 8.0;
-    }
-}
-
-/// The heat scale from 30 to 100 °C, a marker at `celsius`, and tick
-/// labels underneath.
+/// The heat scale from 30 to 100 °C with a marker at `celsius` and tick
+/// labels underneath. With no reading it is a grey striped bar instead -
+/// visibly a gap, not a zero - in exactly the same space, so a column
+/// without a reading lines up with one that has it.
 pub fn heat_bar(ui: &mut Ui, celsius: Option<f64>) {
     let p = pal(ui);
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 22.0), Sense::hover());
     let bar = Rect::from_center_size(rect.center(), egui::vec2(width, 10.0));
+    ui.add_space(2.0);
+    let (labels, _) = ui.allocate_exact_size(egui::vec2(width, 16.0), Sense::hover());
+    let Some(c) = celsius else {
+        let painter = ui.painter_at(bar);
+        painter.rect_filled(bar, 5.0, p.track);
+        let stroke = Stroke::new(2.0_f32, p.border);
+        let mut x = bar.left() + bar.height();
+        while x < bar.right() - bar.height() {
+            painter.line_segment(
+                [
+                    egui::pos2(x, bar.bottom()),
+                    egui::pos2(x + bar.height(), bar.top()),
+                ],
+                stroke,
+            );
+            x += 8.0;
+        }
+        return;
+    };
     let r = bar.height() / 2.0;
     let painter = ui.painter();
     // Rounded ends in the end colours, a mesh of gradient stops between.
@@ -468,36 +468,64 @@ pub fn heat_bar(ui: &mut Ui, celsius: Option<f64>) {
         }
     }
     painter.add(mesh);
-    if let Some(c) = celsius {
-        let x = bar.left() + bar.width() * theme::temp_frac(c).clamp(0.0, 1.0);
-        let marker = Rect::from_center_size(egui::pos2(x, bar.center().y), egui::vec2(5.0, 22.0));
-        painter.rect(marker.expand(2.0), 3.0, p.card, Stroke::NONE);
-        painter.rect_filled(marker, 2.5, p.text);
-    }
-    ui.add_space(2.0);
-    let (labels, _) = ui.allocate_exact_size(egui::vec2(width, 16.0), Sense::hover());
-    for t in [30.0, 50.0, 70.0, 90.0] {
-        let x = labels.left() + labels.width() * theme::temp_frac(t);
-        let align = if t == 30.0 {
-            Align2::LEFT_TOP
-        } else {
-            Align2::CENTER_TOP
-        };
+    let x = bar.left() + bar.width() * theme::temp_frac(c).clamp(0.0, 1.0);
+    let marker = Rect::from_center_size(egui::pos2(x, bar.center().y), egui::vec2(5.0, 22.0));
+    painter.rect(marker.expand(2.0), 3.0, p.card, Stroke::NONE);
+    painter.rect_filled(marker, 2.5, p.text);
+
+    // The ends pinned to the edges, the rest centred on their degree; a
+    // label that would touch its neighbour is left out.
+    let ticks: Vec<(String, Align2, f32)> = [30.0, 50.0, 70.0, 90.0, 100.0]
+        .into_iter()
+        .map(|t| match t {
+            30.0 => ("30".to_string(), Align2::LEFT_TOP, labels.left()),
+            100.0 => ("100 °C".to_string(), Align2::RIGHT_TOP, labels.right()),
+            t => (
+                format!("{t:.0}"),
+                Align2::CENTER_TOP,
+                labels.left() + labels.width() * theme::temp_frac(t),
+            ),
+        })
+        .collect();
+    let spans: Vec<(f32, f32)> = ticks
+        .iter()
+        .map(|(text, align, x)| {
+            let w = ui
+                .painter()
+                .layout_no_wrap(text.clone(), font::mono(12.0), p.muted)
+                .size()
+                .x;
+            let left = x - w * (align.x().to_factor() + 1.0) / 2.0;
+            (left, left + w)
+        })
+        .collect();
+    for i in ticks_that_fit(&spans, 16.0) {
+        let (text, align, x) = &ticks[i];
         ui.painter().text(
-            egui::pos2(x, labels.top()),
-            align,
-            format!("{t:.0}"),
+            egui::pos2(*x, labels.top()),
+            *align,
+            text,
             font::mono(12.0),
             p.muted,
         );
     }
-    ui.painter().text(
-        labels.right_top(),
-        Align2::RIGHT_TOP,
-        "100 °C",
-        font::mono(12.0),
-        p.muted,
-    );
+}
+
+/// Which tick labels to draw, given each one's (left, right) span: the
+/// last always (it carries the unit), then every other one that keeps
+/// `gap` clear of those already kept.
+fn ticks_that_fit(spans: &[(f32, f32)], gap: f32) -> Vec<usize> {
+    let mut kept: Vec<usize> = Vec::new();
+    for i in (0..spans.len()).rev() {
+        let (l, r) = spans[i];
+        if kept
+            .iter()
+            .all(|&k| r + gap <= spans[k].0 || spans[k].1 + gap <= l)
+        {
+            kept.push(i);
+        }
+    }
+    kept
 }
 
 // --------------------------------------------------------------- charts
@@ -636,6 +664,30 @@ mod tests {
         assert_eq!(flow_layout(560.0, 5, 200.0).0, 3);
         // Five cards that need more than a squeeze: 3 + 2, not 4 + 1.
         assert_eq!(flow_layout(800.0, 5, 200.0), (2, 3, (800.0 - 32.0) / 3.0));
+    }
+
+    #[test]
+    fn tick_labels_that_would_collide_are_left_out() {
+        use super::ticks_that_fit;
+        // "90" centred at 300, "100 °C" right-aligned ending at 330: they
+        // overlap, so "90" goes and the unit stays.
+        let spans = [
+            (0.0, 15.0),
+            (100.0, 115.0),
+            (200.0, 215.0),
+            (292.0, 308.0),
+            (284.0, 330.0),
+        ];
+        assert_eq!(ticks_that_fit(&spans, 8.0), vec![4, 2, 1, 0]);
+        // With room, every label is drawn.
+        let wide = [
+            (0.0, 15.0),
+            (200.0, 215.0),
+            (400.0, 415.0),
+            (600.0, 615.0),
+            (650.0, 696.0),
+        ];
+        assert_eq!(ticks_that_fit(&wide, 8.0).len(), 5);
     }
 
     #[test]

@@ -11,7 +11,7 @@ use sysinfo::{Pid, ProcessesToUpdate, System};
 
 use heatlog::config::{self, Config};
 use heatlog::recorder::{self, Sensors};
-use heatlog::sensors::cpu_temp::{self, Availability};
+use heatlog::sensors::cpu_temp::{self, Availability, Throttle};
 use heatlog::sensors::gpu::GpuInfo;
 use heatlog::sensors::presentmon::{self, FpsState};
 use heatlog::session::{Sample, SessionWriter};
@@ -38,7 +38,7 @@ pub struct Info {
     pub ram_total_mib: u64,
     pub cpu_temp_source: Option<&'static str>,
     /// Where this CPU starts slowing itself down, when the source knows.
-    pub cpu_throttle_c: Option<u32>,
+    pub cpu_throttle: Option<Throttle>,
     /// Which app fan speeds come from, when not the temperature source.
     pub fan_source: Option<&'static str>,
     pub games: Vec<String>,
@@ -126,7 +126,7 @@ fn run(ctx: egui::Context, cmds: Receiver<Cmd>, events: Sender<Event>) {
             gpu2: sensors.gpu2_info().cloned(),
             ram_total_mib: sensors.ram_total_mib(),
             cpu_temp_source: sensors.cpu_temp_source(),
-            cpu_throttle_c: sensors.cpu_throttle_c(),
+            cpu_throttle: sensors.cpu_throttle(),
             fan_source: sensors.fan_source(),
             games: cfg.games.clone(),
             interval_secs: cfg.interval_secs.max(1),
@@ -155,6 +155,7 @@ fn run(ctx: egui::Context, cmds: Receiver<Cmd>, events: Sender<Event>) {
     let mut recording: Option<Recording> = None;
     let mut temp_worked = false;
     let mut hinted = false;
+    let mut throttle = sensors.cpu_throttle();
     let started = Instant::now();
     let mut tick: u32 = 1;
 
@@ -235,6 +236,13 @@ fn run(ctx: egui::Context, cmds: Receiver<Cmd>, events: Sender<Event>) {
         if could_do_better && tick.is_multiple_of(15) {
             sensors.reprobe_temp(&cfg);
             if sensors.cpu_temp_source().is_some() {
+                send(info(&sensors, &cfg, &fps_error));
+            }
+        } else if tick.is_multiple_of(15) {
+            // A limit changed in a tool like Legion Toolkit, mid-run.
+            let now = sensors.cpu_throttle();
+            if now != throttle {
+                throttle = now;
                 send(info(&sensors, &cfg, &fps_error));
             }
         }

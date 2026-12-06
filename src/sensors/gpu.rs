@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use nvml_wrapper::bitmasks::device::ThrottleReasons;
-use nvml_wrapper::enum_wrappers::device::{Clock, TemperatureSensor};
+use nvml_wrapper::enum_wrappers::device::{Clock, TemperatureSensor, TemperatureThreshold};
 use nvml_wrapper::Nvml;
 use serde::{Deserialize, Serialize};
 
@@ -18,6 +18,9 @@ pub struct GpuInfo {
     pub integrated: bool,
     /// Support heatlog has never been able to test on real hardware.
     pub experimental: bool,
+    /// Where the driver says this GPU starts slowing itself down for heat.
+    /// None when the GPU cannot say: nothing is assumed in its place.
+    pub slowdown_c: Option<u32>,
 }
 
 /// One reading; also the on-disk sample format. Everything an interface may
@@ -125,6 +128,10 @@ impl NvmlSource {
             source: "NVML",
             integrated: false,
             experimental: false,
+            slowdown_c: device
+                .temperature_threshold(TemperatureThreshold::Slowdown)
+                .ok()
+                .filter(|c| (50..=130).contains(c)),
         };
         Ok(Self { nvml, info })
     }
@@ -199,6 +206,8 @@ impl WddmSource {
             // A dedicated AMD GPU is the one combination heatlog has never
             // run on, so it says so rather than implying it was tested.
             experimental: adapter.vendor == Vendor::Amd && !adapter.integrated,
+            // Windows has no slowdown threshold to ask for.
+            slowdown_c: None,
         }
     }
 }

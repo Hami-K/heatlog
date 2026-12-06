@@ -47,10 +47,28 @@ impl Reading {
 pub trait CpuTempSource {
     fn label(&self) -> &'static str;
     fn read(&mut self) -> Result<Reading>;
-    /// The temperature at which the CPU starts slowing itself down, when
-    /// the source can read it off the CPU rather than guess.
-    fn throttle_c(&self) -> Option<u32> {
+    /// Where the CPU starts slowing itself down, when the source can read
+    /// it off the CPU rather than guess.
+    fn throttle(&self) -> Option<Throttle> {
         None
+    }
+}
+
+/// Where a CPU starts slowing itself down, as its own registers put it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Throttle {
+    /// TjMax, less any lower limit set on this PC (the TCC offset).
+    pub celsius: u32,
+    /// The CPU's own maximum.
+    pub tjmax: u32,
+}
+
+impl Throttle {
+    /// True when a lower limit was set in the CPU itself, so `celsius` is
+    /// where it will act. At plain TjMax the laptop's firmware may still
+    /// slow it down sooner, through a limit no register shows.
+    pub fn set_on_this_pc(&self) -> bool {
+        self.celsius < self.tjmax
     }
 }
 

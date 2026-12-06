@@ -25,7 +25,7 @@ use windows::Win32::Foundation::HMODULE;
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::Win32::System::Threading::{GetCurrentThread, SetThreadAffinityMask};
 
-use super::cpu_temp::{CpuTempSource, Reading};
+use super::cpu_temp::{CpuTempSource, Reading, Throttle};
 
 /// The uninstall entry PawnIO's installer writes, which is also how
 /// LibreHardwareMonitor finds out whether PawnIO is installed.
@@ -327,11 +327,16 @@ impl CpuTempSource for PawnIoTemp {
         "PawnIO"
     }
 
-    /// Intel's TjMax, from the same register the readings are measured
-    /// against. AMD publishes no equivalent through the official module.
-    fn throttle_c(&self) -> Option<u32> {
+    /// Intel's TjMax less the TCC offset, re-read each time: tools such as
+    /// Legion Toolkit change the offset while heatlog runs. AMD publishes
+    /// no equivalent through the official module.
+    fn throttle(&self) -> Option<Throttle> {
         match self.kind {
-            Kind::Intel { tjmax, .. } => Some(tjmax),
+            Kind::Intel { .. } => self
+                .executor
+                .read_msr(MSR_TEMPERATURE_TARGET)
+                .ok()
+                .and_then(throttle_of),
             Kind::Amd => None,
         }
     }
@@ -412,6 +417,20 @@ impl PawnIoTemp {
 pub fn tjmax_of(target: u64) -> Option<u32> {
     let tjmax = ((target >> 16) & 0xFF) as u32;
     (60..=130).contains(&tjmax).then_some(tjmax)
+}
+
+/// Where the CPU acts, out of IA32_TEMPERATURE_TARGET: TjMax (bits 23:16)
+/// less the TCC activation offset (bits 29:24), the lower limit firmware or
+/// a tool like Legion Toolkit can set. An offset that would put the limit
+/// below any real setting is ignored rather than believed.
+pub fn throttle_of(target: u64) -> Option<Throttle> {
+    let tjmax = tjmax_of(target)?;
+    let offset = ((target >> 24) & 0x3F) as u32;
+    let celsius = tjmax
+        .checked_sub(offset)
+        .filter(|c| *c >= 50)
+        .unwrap_or(tjmax);
+    Some(Throttle { celsius, tjmax })
 }
 
 /// A THERM_STATUS register as degrees. Bit 31 means "the digital readout
@@ -520,6 +539,23 @@ mod tests {
         assert_eq!(intel_temp(0x8834_0000, 100), Some(48.0));
         // Right at the limit.
         assert_eq!(intel_temp(0x8800_0000, 100), Some(100.0));
+    }
+
+    #[test]
+    fn the_throttle_point_is_tjmax_less_the_offset_set_on_this_pc() {
+        // TjMax 100, no offset: the CPU's own maximum.
+        let plain = throttle_of(0x0064_0000).unwrap();
+        assert_eq!((plain.celsius, plain.tjmax), (100, 100));
+        assert!(!plain.set_on_this_pc());
+        // Offset 15 in bits 29:24: a limit of 85 °C, as a laptop tool sets.
+        let lowered = throttle_of(0x0F64_0000).unwrap();
+        assert_eq!((lowered.celsius, lowered.tjmax), (85, 100));
+        assert!(lowered.set_on_this_pc());
+        // Bits above 29 are not part of the offset.
+        assert_eq!(throttle_of(0xCA64_0000).unwrap().celsius, 90);
+        // An offset of 63 would mean 37 °C: not a real limit, so not shown.
+        assert_eq!(throttle_of(0x3F64_0000).unwrap().celsius, 100);
+        assert_eq!(throttle_of(0), None);
     }
 
     #[test]

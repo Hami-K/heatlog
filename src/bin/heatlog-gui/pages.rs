@@ -172,8 +172,18 @@ pub fn cpu(ui: &mut egui::Ui, app: &App) {
             Some(t) => rows.push(("Temperature", format!("{t:.0} °C"))),
             None => rows.push(("Temperature", "unavailable - see Settings".to_string())),
         }
-        if let Some(tj) = app.info.as_ref().and_then(|i| i.cpu_throttle_c) {
-            rows.push(("Slows down at", format!("{tj} °C")));
+        if let Some(t) = app.info.as_ref().and_then(|i| i.cpu_throttle) {
+            let at = match t.set_on_this_pc() {
+                true => format!(
+                    "{} °C (limit set on this PC, maximum {} °C)",
+                    t.celsius, t.tjmax
+                ),
+                false => format!(
+                    "about {} °C (the CPU's maximum; the laptop may act sooner)",
+                    t.tjmax
+                ),
+            };
+            rows.push(("Slows down at", at));
         }
         rows.push(("Fan speed", fan_speed_text(s.fastest_fan(), source)));
     } else {

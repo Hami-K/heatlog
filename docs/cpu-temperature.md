@@ -24,6 +24,14 @@ for these in order, and keeps working without any of them:
    temperature registers, and no module that can write anything is loaded.
    Fan speeds still come from the apps below, since PawnIO's official
    modules have nothing for laptop fans.
+
+   On Intel, PawnIO also tells heatlog where the CPU starts slowing itself
+   down: TjMax, less any lower limit set on this PC (the TCC offset, which
+   tools such as Lenovo Legion Toolkit can change; heatlog re-reads it every
+   15 seconds). When no lower limit is set in the CPU, heatlog says "about"
+   TjMax, because a laptop's firmware can enforce a limit of its own that no
+   register shows. Without PawnIO it assumes 90 °C, typical for laptops, and
+   says so.
 2. **LibreHardwareMonitor** through its web server
    (`winget install LibreHardwareMonitor.LibreHardwareMonitor`, then
    Options > Remote Web Server > Run). The package is portable: it adds no

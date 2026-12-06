@@ -29,10 +29,12 @@ pub fn overview(ui: &mut Ui, app: &mut App) -> Option<Nav> {
     });
 
     kit::card(ui, |ui| {
+        // Even halves: the CPU and GPU columns are the same width, so their
+        // bars and tick labels match.
         kit::split(
             ui,
             720.0,
-            0.56,
+            0.5,
             true,
             |ui| {
                 if let Some(to) = cpu_headroom(ui, app) {
@@ -226,100 +228,170 @@ fn heat_state(celsius: f64, throttle: f64, p: &theme::Palette) -> (&'static str,
     }
 }
 
-/// The sentence under the CPU's heat bar. Says which throttle point it
-/// measured against, and whether that came from the CPU or is typical.
-fn headroom_sentence(celsius: f64, throttle: f64, known: bool) -> (String, String) {
+/// How sure a throttle point is, which decides how sure its sentence sounds.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Limit {
+    /// Read off the chip: where it will act.
+    Read,
+    /// The chip's own maximum. Firmware can set a lower limit no register
+    /// shows, so this is "about".
+    Max,
+    /// Not read at all: what most laptop chips do.
+    Typical,
+}
+
+/// The sentence under a heat bar, against the throttle point and how sure
+/// it is.
+fn headroom_sentence(chip: &str, celsius: f64, throttle: f64, limit: Limit) -> (String, String) {
     let headroom = (throttle - celsius).round();
     if headroom <= 0.0 {
+        let about = if limit == Limit::Read { "" } else { "about " };
         return (
-            format!("At {throttle:.0} °C or above,"),
-            " the point where your CPU slows itself down to cool off.".to_string(),
+            format!("At {about}{throttle:.0} °C or above,"),
+            format!(" the point where your {chip} slows itself down to cool off."),
         );
     }
-    let bold = format!("{headroom:.0} °C of headroom");
-    let rest = match known {
-        true => format!(" before your CPU starts slowing itself down at {throttle:.0} °C."),
-        false => format!(
-            " before {throttle:.0} °C, where most laptop CPUs start slowing themselves down."
+    match limit {
+        Limit::Read => (
+            format!("{headroom:.0} °C of headroom"),
+            format!(" before your {chip} starts slowing itself down at {throttle:.0} °C."),
         ),
-    };
-    (bold, rest)
+        Limit::Max => (
+            format!("About {headroom:.0} °C of headroom"),
+            format!(
+                " before {throttle:.0} °C, the most this {chip} allows. Laptops can set a \
+                 lower limit that heatlog can't read, so it may slow down sooner."
+            ),
+        ),
+        Limit::Typical => (
+            format!("About {headroom:.0} °C of headroom"),
+            format!(
+                " before {throttle:.0} °C, where most laptop {chip}s start slowing \
+                 themselves down."
+            ),
+        ),
+    }
 }
 
 fn cpu_headroom(ui: &mut Ui, app: &App) -> Option<Nav> {
     let p = pal(ui);
     let mut nav = None;
     let temp = app.latest.as_ref().and_then(|s| s.cpu_temp_c);
-    let known = app.info.as_ref().and_then(|i| i.cpu_throttle_c);
-    let throttle = known.map_or(TYPICAL_THROTTLE_C, f64::from);
-    ui.horizontal(|ui| {
-        kit::eyebrow(ui, "CPU package");
-        if let Some(t) = temp {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let (word, color) = heat_state(f64::from(t), throttle, p);
-                kit::pill(ui, color, word, true);
-            });
-        }
-    });
-    match temp {
-        Some(_) => {
-            let shown = f64::from(app.smooth(|s| s.cpu_temp_c.unwrap_or(0.0)));
-            big_temp(ui, shown, 64.0);
-            ui.add_space(6.0);
-            kit::heat_bar(ui, Some(shown));
-            ui.add_space(10.0);
-            let (bold, rest) = headroom_sentence(shown, throttle, known.is_some());
-            sentence(ui, &bold, &rest);
-        }
-        None if app.info.is_none() => {
-            ui.label(kit::muted(ui, "Starting sensors..."));
-        }
-        None => {
-            ui.label(
-                RichText::new("Temperature not set up")
-                    .font(font::heading(30.0))
-                    .color(p.muted),
-            );
-            ui.add_space(8.0);
-            kit::hatched_bar(ui);
-            ui.add_space(10.0);
-            ui.add(
-                egui::Label::new(kit::muted(
-                    ui,
-                    "Windows doesn't share CPU temperature with ordinary apps. heatlog can read \
-                     it through PawnIO, HWiNFO or LibreHardwareMonitor.",
-                ))
-                .wrap(),
-            );
-            ui.add_space(4.0);
-            if kit::outline_button(
-                ui,
-                format!("{}  Set up CPU temperature", icons::THERMOMETER),
-            )
-            .clicked()
-            {
-                nav = Some(Nav::Page(Page::TempSetup));
+    let (throttle, limit) = match app.info.as_ref().and_then(|i| i.cpu_throttle) {
+        Some(t) if t.set_on_this_pc() => (f64::from(t.celsius), Limit::Read),
+        Some(t) => (f64::from(t.celsius), Limit::Max),
+        None => (TYPICAL_THROTTLE_C, Limit::Typical),
+    };
+    let shown = temp.map(|_| f64::from(app.smooth(|s| s.cpu_temp_c.unwrap_or(0.0))));
+    let column = match shown {
+        Some(c) => {
+            let (bold, rest) = headroom_sentence("CPU", c, throttle, limit);
+            Column {
+                label: "CPU package".to_string(),
+                pill: Some(heat_state(c, throttle, p)),
+                celsius: Some(c),
+                missing: "",
+                bold,
+                rest,
             }
+        }
+        None if app.info.is_none() => Column::missing("CPU package", "Starting sensors...", ""),
+        None => Column::missing(
+            "CPU package",
+            "Temperature not set up",
+            "Windows doesn't share CPU temperature with ordinary apps. heatlog can read it \
+             through PawnIO, HWiNFO or LibreHardwareMonitor.",
+        ),
+    };
+    heat_column(ui, &column);
+    if temp.is_none() && app.info.is_some() {
+        ui.add_space(4.0);
+        if kit::outline_button(
+            ui,
+            format!("{}  Set up CPU temperature", icons::THERMOMETER),
+        )
+        .clicked()
+        {
+            nav = Some(Nav::Page(Page::TempSetup));
         }
     }
     nav
 }
 
-fn big_temp(ui: &mut Ui, celsius: f64, size: f32) {
+/// One column of the headroom card.
+struct Column {
+    label: String,
+    pill: Option<(&'static str, Color32)>,
+    celsius: Option<f64>,
+    /// What stands in for the number when there is no reading.
+    missing: &'static str,
+    bold: String,
+    rest: String,
+}
+
+impl Column {
+    fn missing(label: &str, missing: &'static str, why: &str) -> Self {
+        Self {
+            label: label.to_string(),
+            pill: None,
+            celsius: None,
+            missing,
+            bold: String::new(),
+            rest: why.to_string(),
+        }
+    }
+}
+
+/// The CPU and every GPU are drawn by this one function, with fixed
+/// heights, so their labels, numbers, bars, ticks and sentences sit on the
+/// same lines side by side, whatever each one has to say.
+fn heat_column(ui: &mut Ui, c: &Column) {
     let p = pal(ui);
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 8.0;
-        ui.label(
-            RichText::new(format!("{celsius:.0}"))
-                .font(font::display(size))
-                .color(p.text),
+    let width = ui.available_width();
+    let row = |ui: &mut Ui, height: f32, add: &mut dyn FnMut(&mut Ui)| {
+        ui.allocate_ui_with_layout(
+            egui::vec2(width, height),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.set_min_size(egui::vec2(width, height));
+                add(ui);
+            },
         );
-        ui.label(
-            RichText::new("°C")
-                .font(font::body(size * 0.4))
-                .color(p.muted),
-        );
+    };
+    row(ui, 30.0, &mut |ui| {
+        // Room for the pill, so a long name ends in "..." first.
+        let room = if c.pill.is_some() { 150.0 } else { 0.0 };
+        ui.allocate_ui(egui::vec2((width - room).max(60.0), 20.0), |ui| {
+            kit::eyebrow(ui, &c.label);
+        });
+        if let Some((word, color)) = c.pill {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                kit::pill(ui, color, word, true);
+            });
+        }
     });
+    row(ui, 78.0, &mut |ui| match c.celsius {
+        Some(celsius) => {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.label(
+                RichText::new(format!("{celsius:.0}"))
+                    .font(font::display(64.0))
+                    .color(p.text),
+            );
+            ui.label(RichText::new("°C").font(font::body(26.0)).color(p.muted));
+        }
+        None => {
+            ui.label(
+                RichText::new(c.missing)
+                    .font(font::heading(30.0))
+                    .color(p.muted),
+            );
+        }
+    });
+    ui.add_space(6.0);
+    kit::heat_bar(ui, c.celsius);
+    ui.add_space(10.0);
+    sentence(ui, &c.bold, &c.rest);
 }
 
 /// A sentence with its first words set in bold.
@@ -342,7 +414,6 @@ fn sentence(ui: &mut Ui, bold: &str, rest: &str) {
 
 /// One section per GPU this machine has.
 fn gpu_sections(ui: &mut Ui, app: &App) {
-    let p = pal(ui);
     let Some(info) = &app.info else {
         return;
     };
@@ -367,53 +438,22 @@ fn gpu_sections(ui: &mut Ui, app: &App) {
         gpu_section(ui, app, gpu_info, sample, first);
     }
     if shown == 0 {
-        kit::eyebrow(ui, "GPU");
-        ui.label(
-            RichText::new("Not detected")
-                .font(font::heading(30.0))
-                .color(p.muted),
-        );
-        ui.add_space(8.0);
-        ui.add(
-            egui::Label::new(kit::muted(
-                ui,
+        heat_column(
+            ui,
+            &Column::missing(
+                "GPU",
+                "Not detected",
                 "CPU and memory are still monitored and recorded.",
-            ))
-            .wrap(),
+            ),
         );
     }
 }
 
 fn gpu_section(ui: &mut Ui, app: &App, info: &GpuInfo, sample: Option<&GpuSample>, first: bool) {
     let p = pal(ui);
-    let throttling = sample
-        .and_then(|g| g.throttle.as_ref())
-        .filter(|r| !r.is_empty());
-    let temp = sample.and_then(|g| g.temp_c);
-    ui.horizontal(|ui| {
-        let label = format!("GPU · {}", info.name);
-        if let Some(t) = temp {
-            // Room for the pill, so a long name ends in "..." first.
-            ui.allocate_ui(
-                egui::vec2((ui.available_width() - 150.0).max(60.0), 20.0),
-                |ui| {
-                    kit::eyebrow(ui, &label);
-                },
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let (word, color) = match (throttling.is_some(), f64::from(t)) {
-                    (true, _) => ("Slowing down", p.accent),
-                    (false, t) if t >= 85.0 => ("Running hot", p.accent),
-                    (false, t) if t >= 75.0 => ("Getting warm", p.amber),
-                    _ => ("Running cool", p.green),
-                };
-                kit::pill(ui, color, word, true);
-            });
-        } else {
-            kit::eyebrow(ui, &label);
-        }
-    });
-    match temp {
+    let label = format!("GPU · {}", info.name);
+    let reasons = sample.and_then(|g| g.throttle.as_ref());
+    let column = match sample.and_then(|g| g.temp_c) {
         Some(_) => {
             let pick = move |s: &heatlog::session::Sample| {
                 let g = if first {
@@ -423,34 +463,62 @@ fn gpu_section(ui: &mut Ui, app: &App, info: &GpuInfo, sample: Option<&GpuSample
                 };
                 g.and_then(|g| g.temp_c).unwrap_or(0) as f32
             };
-            let shown = f64::from(app.smooth(pick));
-            big_temp(ui, shown, 48.0);
-            ui.add_space(6.0);
-            kit::heat_bar(ui, Some(shown));
-            ui.add_space(10.0);
-            let line = match sample.and_then(|g| g.throttle.as_ref()) {
-                None => "This GPU doesn't report when it slows itself down.".to_string(),
-                Some(r) if r.is_empty() => "Running at full speed.".to_string(),
-                Some(r) => format!("Slowing itself down now: {}.", r.join(", ")),
+            let c = f64::from(app.smooth(pick));
+            let (bold, rest) = gpu_sentence(c, info.slowdown_c, reasons);
+            let pill = match (reasons.is_some_and(|r| !r.is_empty()), info.slowdown_c) {
+                (true, _) => ("Slowing down", p.accent),
+                (false, Some(at)) => heat_state(c, f64::from(at), p),
+                // No threshold to measure against: typical laptop figures.
+                (false, None) if c >= 85.0 => ("Running hot", p.accent),
+                (false, None) if c >= 75.0 => ("Getting warm", p.amber),
+                (false, None) => ("Running cool", p.green),
             };
-            ui.add(egui::Label::new(kit::muted(ui, line)).wrap());
+            Column {
+                label,
+                pill: Some(pill),
+                celsius: Some(c),
+                missing: "",
+                bold,
+                rest,
+            }
         }
-        None => {
-            ui.label(
-                RichText::new("Temperature not shared")
-                    .font(font::heading(30.0))
-                    .color(p.muted),
-            );
-            ui.add_space(8.0);
-            kit::hatched_bar(ui);
-            ui.add_space(10.0);
-            let why = if info.integrated {
+        None => Column::missing(
+            &label,
+            "Temperature not shared",
+            if info.integrated {
                 "Integrated graphics don't report temperature to Windows. Usage is still tracked below."
             } else {
                 "This GPU doesn't report its temperature to Windows. Usage is still tracked below."
-            };
-            ui.add(egui::Label::new(kit::muted(ui, why)).wrap());
-        }
+            },
+        ),
+    };
+    heat_column(ui, &column);
+}
+
+/// The GPU's sentence: headroom against the driver's own slowdown
+/// threshold, or what is happening now, and never a threshold it did not
+/// report.
+fn gpu_sentence(
+    celsius: f64,
+    slowdown_c: Option<u32>,
+    reasons: Option<&Vec<String>>,
+) -> (String, String) {
+    match (reasons, slowdown_c) {
+        (Some(r), _) if !r.is_empty() => (
+            "Slowing itself down now:".to_string(),
+            format!(" {}.", r.join(", ")),
+        ),
+        (_, Some(at)) => headroom_sentence("GPU", celsius, f64::from(at), Limit::Read),
+        (None, None) => (
+            String::new(),
+            "This GPU doesn't report when, or at what temperature, it slows itself down."
+                .to_string(),
+        ),
+        (Some(_), None) => (
+            String::new(),
+            "Not slowing down. This GPU doesn't report the temperature at which it would."
+                .to_string(),
+        ),
     }
 }
 
@@ -863,16 +931,45 @@ mod tests {
 
     #[test]
     fn headroom_names_where_the_throttle_point_came_from() {
-        let (bold, rest) = headroom_sentence(56.0, 90.0, true);
-        assert_eq!(bold, "34 °C of headroom");
+        let (bold, rest) = headroom_sentence("CPU", 56.0, 85.0, Limit::Read);
+        assert_eq!(bold, "29 °C of headroom");
         assert_eq!(
             rest,
-            " before your CPU starts slowing itself down at 90 °C."
+            " before your CPU starts slowing itself down at 85 °C."
         );
-        let (_, typical) = headroom_sentence(56.0, 90.0, false);
+        // Only TjMax is known: a number, but not a promise.
+        let (bold, rest) = headroom_sentence("CPU", 61.0, 100.0, Limit::Max);
+        assert_eq!(bold, "About 39 °C of headroom");
+        assert!(rest.contains("may slow down sooner"));
+        let (_, typical) = headroom_sentence("CPU", 56.0, 90.0, Limit::Typical);
         assert!(typical.contains("most laptop CPUs"));
-        let (over, _) = headroom_sentence(101.0, 100.0, true);
+        let (over, _) = headroom_sentence("CPU", 101.0, 100.0, Limit::Read);
         assert_eq!(over, "At 100 °C or above,");
+        let (over, _) = headroom_sentence("CPU", 101.0, 100.0, Limit::Max);
+        assert_eq!(over, "At about 100 °C or above,");
+    }
+
+    #[test]
+    fn the_gpu_measures_against_its_own_threshold_or_says_it_cannot() {
+        let none = Vec::new();
+        let (bold, rest) = gpu_sentence(40.0, Some(102), Some(&none));
+        assert_eq!(bold, "62 °C of headroom");
+        assert_eq!(
+            rest,
+            " before your GPU starts slowing itself down at 102 °C."
+        );
+        let (_, rest) = gpu_sentence(40.0, None, Some(&none));
+        assert!(rest.contains("doesn't report the temperature"));
+        let (_, rest) = gpu_sentence(40.0, None, None);
+        assert!(rest.contains("doesn't report when"));
+        let hot = vec!["thermal limit (hardware)".to_string()];
+        assert_eq!(
+            gpu_sentence(90.0, Some(102), Some(&hot)),
+            (
+                "Slowing itself down now:".to_string(),
+                " thermal limit (hardware).".to_string()
+            )
+        );
     }
 
     #[test]

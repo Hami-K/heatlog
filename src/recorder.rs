@@ -12,7 +12,7 @@ use sysinfo::{Pid, ProcessesToUpdate, System};
 
 use crate::config::Config;
 use crate::sensors::cpu::CpuSensor;
-use crate::sensors::cpu_temp::{self, CpuTempSource};
+use crate::sensors::cpu_temp::{self, CpuTempSource, Throttle};
 use crate::sensors::gpu::{self, GpuInfo, GpuSource};
 use crate::sensors::presentmon::{self, FpsState, FpsWatch};
 use crate::sensors::processes::ProcessWatch;
@@ -126,8 +126,8 @@ impl Sensors {
 
     /// Where the CPU starts slowing itself down, when the temperature
     /// source knows it.
-    pub fn cpu_throttle_c(&self) -> Option<u32> {
-        self.temp_source.as_ref().and_then(|s| s.throttle_c())
+    pub fn cpu_throttle(&self) -> Option<Throttle> {
+        self.temp_source.as_ref().and_then(|s| s.throttle())
     }
 
     /// Looks for a temperature source again, after the user has started or
