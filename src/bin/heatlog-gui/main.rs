@@ -614,6 +614,12 @@ impl App {
 }
 
 impl eframe::App for App {
+    /// The sensor thread is not joined on exit, so its PresentMon trace
+    /// session would outlive heatlog; end it here.
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        heatlog::sensors::presentmon::end_session();
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.pace_frame();
         self.drain_events(ctx);

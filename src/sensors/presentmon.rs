@@ -178,7 +178,6 @@ pub struct FpsWatch {
 
 impl FpsWatch {
     pub fn start() -> Result<Self> {
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let mut command = Command::new(exe_path()?);
         command
             .args([
@@ -186,7 +185,8 @@ impl FpsWatch {
                 "--output_stdout",
                 "--no_console_stats",
                 "--session_name",
-                "heatlog",
+                SESSION,
+                // A session left by a heatlog that was killed outright.
                 "--stop_existing_session",
                 "--no_track_input",
                 "--no_track_gpu",
@@ -243,9 +243,34 @@ impl FpsWatch {
     }
 }
 
+/// The ETW session's name. A trace session belongs to Windows, not to the
+/// process that started it, so it is named to be found and ended again.
+const SESSION: &str = "heatlog";
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// Ends heatlog's trace session. Killing PresentMon leaves the session
+/// running, and a leftover PresentMon session stops every new one from
+/// starting - heatlog's next run, and other FPS tools - until it is ended.
+pub fn end_session() {
+    let Ok(exe) = exe_path() else {
+        return;
+    };
+    if !exe.is_file() || !crate::elevate::is_elevated() {
+        return;
+    }
+    let _ = Command::new(exe)
+        .args(["--terminate_existing_session", "--session_name", SESSION])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .status();
+}
+
 impl Drop for FpsWatch {
     fn drop(&mut self) {
         let _ = self.child.kill();
+        end_session();
         if !self.job.is_invalid() {
             // SAFETY: our own handle from CreateJobObjectW, closed once.
             unsafe {
