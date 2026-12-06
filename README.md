@@ -1,14 +1,22 @@
-<h1>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
-    <img src="docs/logo-light.svg" alt="heatlog" height="64">
-  </picture>
-</h1>
+<div align="center">
+  <h1>
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
+      <img src="docs/logo-light.svg" alt="heatlog" height="64">
+    </picture>
+  </h1>
 
-**heatlog records your PC's temperatures, speeds and FPS while you game, then
-tells you in plain words why it slowed down.**
+  <p><strong>heatlog records your PC's temperatures, speeds and FPS while you
+  game, then tells you in plain words why it slowed down.</strong></p>
 
-[![CI](https://github.com/Hami-K/heatlog/actions/workflows/ci.yml/badge.svg)](https://github.com/Hami-K/heatlog/actions/workflows/ci.yml)
+  <p>
+    <a href="https://github.com/Hami-K/heatlog/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Hami-K/heatlog"></a>
+    <a href="https://github.com/Hami-K/heatlog/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/Hami-K/heatlog/total"></a>
+    <a href="https://github.com/Hami-K/heatlog/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Hami-K/heatlog/actions/workflows/ci.yml/badge.svg"></a>
+    <img alt="Windows 10 and 11" src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4">
+    <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/github/license/Hami-K/heatlog"></a>
+  </p>
+</div>
 
 ![heatlog's Overview: the CPU at 53 °C on a cool-to-hot scale with 47 °C of
 headroom before it slows down, cards for CPU usage, CPU speed, GPU usage and
