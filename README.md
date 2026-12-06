@@ -18,9 +18,9 @@
   </p>
 </div>
 
-![heatlog's Overview: the CPU at 53 °C on a cool-to-hot scale with 47 °C of
-headroom before it slows down, cards for CPU usage, CPU speed, GPU usage and
-memory, the last 60 seconds of activity and the latest recording](docs/overview-dark.png)
+![heatlog's Overview: the CPU at 50 °C with 47 °C of headroom before it slows
+down at 97 °C, the GPU at 39 °C with 52 °C of headroom before 91 °C, and cards
+for CPU and GPU usage, speed, memory and GPU power](docs/overview-dark.png)
 
 - **Watches while you play**: CPU and GPU temperatures, clocks, power, fans,
   memory and frame rate, on NVIDIA, Intel and AMD, laptop or desktop.
@@ -51,11 +51,21 @@ SHA256SUMS.txt to check any download against:
 
 ![The Overview in the light theme](docs/overview-light.png)
 
-![The Recordings page: a table of sessions with their length, peak
-temperatures, frame rate, verdict and an activity sparkline](docs/recordings-light.png)
+![The Recordings page: six Rainbow Six sessions with their length, peak
+temperatures, frame rate, verdict and activity, under a pattern that reads "In
+3 of your last 5 Rainbow Six sessions the GPU slowed down after about 20
+minutes"](docs/recordings-light.png)
 
-<!-- Session report screenshot: docs/report.png, from a real gaming session
-     with slowdowns, goes here. -->
+![A session report: the GPU slowed itself down 8 times to avoid overheating,
+with average FPS, 1% low, stutters, peak temperatures and time slowed
+down](docs/report.png)
+
+![Two recordings compared: before, 8 slowdowns and a 91 °C GPU peak; after,
+no slowdowns, the GPU 8 °C cooler and 18 fps more in the 1% low](docs/compare.png)
+
+The Recordings, report and comparison screenshots use sample Rainbow Six
+sessions, generated to match this laptop's real readings (an i7-13700HX and
+an RTX 4060), so every feature shows at once. The Overview is live.
 
 ## Quick start
 
@@ -122,7 +132,8 @@ heatlog update            # check GitHub for a newer version
 
 heatlog was written with an AI assistant (Claude) doing most of the typing,
 directed, reviewed and tested by me. Every figure in these pages was measured
-on real hardware, and anything that could not be verified says so.
+on real hardware, apart from the sample sessions in the screenshots above,
+and anything that could not be verified says so.
 
 ## License
 
