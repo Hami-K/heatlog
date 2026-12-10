@@ -66,14 +66,22 @@ const STEPS: &[Step] = &[
 
 const SITE_SCROLL: f32 = 700.0;
 
-/// The website's report shot: the sample session with a slowdown, in
-/// dark, scrolled down to its chart.
-const SITE_STEPS: &[Step] = &[Step {
-    file: "report-dark",
-    dark: true,
-    go: Go::Chart("2026-12-05_22-15-19.jsonl", SITE_SCROLL),
-    settle: 4.0,
-}];
+/// The website's report shots: the sample session with slowdowns,
+/// scrolled down to its chart, in both themes.
+const SITE_STEPS: &[Step] = &[
+    Step {
+        file: "report-dark",
+        dark: true,
+        go: Go::Chart("2026-12-05_22-15-19.jsonl", SITE_SCROLL),
+        settle: 4.0,
+    },
+    Step {
+        file: "report-light",
+        dark: false,
+        go: Go::Chart("2026-12-05_22-15-19.jsonl", SITE_SCROLL),
+        settle: 4.0,
+    },
+];
 
 struct Run {
     out: PathBuf,
