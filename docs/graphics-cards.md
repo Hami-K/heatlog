@@ -1,5 +1,4 @@
 # Graphics cards
-<!-- summary: What heatlog reads from NVIDIA, AMD and Intel graphics. -->
 
 [Back to the README](../README.md)
 

@@ -35,6 +35,22 @@ DOC_GROUPS = [
 ]
 # Kept out of git (.git/info/exclude), so never published.
 PRIVATE_DOCS = {"overlay-plan"}
+# Each doc's line on the docs index. Here rather than in docs/, so it can
+# change without waiting for a release.
+DOC_SUMMARIES = {
+    "graphics-cards": "What heatlog reads from NVIDIA, AMD and Intel graphics.",
+    "cpu-temperature": "Why Windows hides CPU temperature, and the three ways heatlog can read it.",
+    "driver-safety": "How heatlog checks the PawnIO driver before it trusts it.",
+    "causes-and-privacy": "How reports explain a slowdown, and what they note about other programs.",
+    "configuration": "Where settings and recordings are kept, and what each setting does.",
+    "updates": "How heatlog finds, checks and installs a new release.",
+    "security": "What heatlog reads, downloads and starts, and how each is kept safe.",
+    "overhead": "How much processor, memory and disk heatlog itself uses.",
+    "how-it-works": "Where each reading comes from, and how to build heatlog yourself.",
+}
+# The docs pages come from this release's tag, not from main, so the site
+# never describes a feature before it is released. Set in main().
+DOCS_TAG = None
 
 # Changes whenever the CSS or JS does, so browsers never keep an old copy.
 ASSET_V = hashlib.sha256(b"".join(
@@ -146,26 +162,32 @@ def doc_link(m):
     return f"[{label}]({target})"
 
 
+def git(*args):
+    return subprocess.run(["git", *args], cwd=ROOT, check=True, capture_output=True,
+                          text=True, encoding="utf-8").stdout
+
+
+def fetch_tag(tag):
+    """The Pages checkout is shallow and has no tags: fetch just this one."""
+    if subprocess.run(["git", "rev-parse", "-q", "--verify", f"refs/tags/{tag}"], cwd=ROOT,
+                      capture_output=True).returncode:
+        git("fetch", "-q", "--depth=1", "--no-tags", "origin", f"refs/tags/{tag}:refs/tags/{tag}")
+
+
 def read_doc(slug):
-    text = (ROOT / "docs" / f"{slug}.md").read_text(encoding="utf-8")
+    text = git("show", f"{DOCS_TAG}:docs/{slug}.md").replace("\ufeff", "")
     text = re.sub(r"^\[Back to the README\]\(\.\./README\.md\)\s*\n", "", text, flags=re.M)
     title = re.match(r"#\s+(.+)", text).group(1).strip()
     text = re.sub(r"\[([^\]]+)\]\(([^)\s]+)\)", doc_link, text)
-    # A doc's card line: its "<!-- summary: ... -->", hidden on GitHub.
-    summary = re.search(r"<!--\s*summary:\s*(.*?)\s*-->", text, re.S)
-    text = re.sub(r"<!--\s*summary:.*?-->\s*\n", "", text, flags=re.S)
     body = md(text)
-    intro = summary.group(1) if summary else re.sub(r"<[^>]+>", "", re.search(r"<p>(.*?)</p>", body, re.S).group(1))
-    return title, body, " ".join(intro.split())
+    intro = re.sub(r"<[^>]+>", "", re.search(r"<p>(.*?)</p>", body, re.S).group(1))
+    return title, body, DOC_SUMMARIES.get(slug) or " ".join(intro.split())
 
 
 def tracked_docs():
-    try:
-        files = subprocess.run(["git", "ls-files", "docs/*.md"], cwd=ROOT, check=True,
-                               capture_output=True, text=True).stdout.split()
-    except (OSError, subprocess.CalledProcessError):
-        files = [str(p.relative_to(ROOT)) for p in (ROOT / "docs").glob("*.md")]
-    return {Path(f).stem for f in files} - PRIVATE_DOCS
+    """The docs in the release, not in main."""
+    files = git("ls-tree", "--name-only", f"{DOCS_TAG}:docs").split()
+    return {Path(f).stem for f in files if f.endswith(".md")} - PRIVATE_DOCS
 
 
 # --------------------------------------------------------------- layout
@@ -361,9 +383,12 @@ def build_releases(rel):
 
 
 def build_docs():
-    listed = [s for _, slugs in DOC_GROUPS for s in slugs]
-    missing, extra = tracked_docs() - set(listed), set(listed) - tracked_docs()
-    assert not missing and not extra, f"DOC_GROUPS out of step with docs/: missing {missing}, extra {extra}"
+    released = tracked_docs()
+    # A doc added on main is listed ahead of time and shows once released.
+    shown = [(g, [s for s in slugs if s in released]) for g, slugs in DOC_GROUPS]
+    listed = [s for _, slugs in shown for s in slugs]
+    missing = released - set(listed)
+    assert not missing, f"DOC_GROUPS lacks docs released in {DOCS_TAG}: {missing}"
     docs = {s: read_doc(s) for s in listed}
     index = []
 
@@ -371,7 +396,7 @@ def build_docs():
         groups = "".join(
             f'<div class="side-group"><h2>{g}</h2><ul>' + "".join(
                 f'<li><a href="{BASE}docs/{s}/"{" aria-current=page" if s == current else ""}>{esc(docs[s][0])}</a></li>'
-                for s in slugs) + "</ul></div>" for g, slugs in DOC_GROUPS)
+                for s in slugs) + "</ul></div>" for g, slugs in shown)
         return f"""<aside class="side">
   <div class="search" role="search">
     <label class="search-box">{icon("search")}<span class="sr">Search the docs</span>
@@ -393,7 +418,7 @@ def build_docs():
     cards = "".join(
         f'<section class="doc-group"><h2>{g}</h2>' + "".join(
             f'<a class="doc-card" href="{BASE}docs/{s}/"><h3>{esc(docs[s][0])}</h3><p>{esc(docs[s][2])}</p></a>'
-            for s in slugs) + "</section>" for g, slugs in DOC_GROUPS)
+            for s in slugs) + "</section>" for g, slugs in shown)
     page("docs/", "Docs", f"""<div class="docs rise">{sidebar(None)}
 <div class="doc-home"><h1>Docs</h1>{cards}</div></div>""", section="docs/",
          desc="How heatlog reads your sensors, what it stores, and how it keeps itself safe.")
@@ -512,7 +537,7 @@ def copy_static():
 
 
 def main():
-    global OUT
+    global OUT, DOCS_TAG
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=str(SITE / "_out"))
     ap.add_argument("--releases", help="a saved copy of the releases API answer, for offline builds")
@@ -525,6 +550,8 @@ def main():
     rel = load_releases(a.releases)
     stable = next(r for r in rel if not r["prerelease"])
     beta = next((r for r in rel if r["prerelease"]), None)
+    DOCS_TAG = stable["tag_name"]
+    fetch_tag(DOCS_TAG)
     copy_static()
     build_home(stable)
     build_download(stable, beta)
