@@ -5,7 +5,7 @@
 heatlog has no server, no account and no open port. Nothing on the network
 can reach it. What remains is the things it reads, downloads and starts,
 some of them as administrator. This page lists what heatlog trusts, what
-was tested before 0.5.2, and what it cannot protect against.
+was tested before 0.5.2, and what is out of scope.
 
 ## What heatlog takes in from outside
 
@@ -58,7 +58,7 @@ be made to delete anything.
   database on every push. The one exception, a crate only the Linux build
   would contain, is listed with its reason in `.cargo/audit.toml`.
 
-## What heatlog cannot protect against
+## Out of scope
 
 - **A program already running as you.** heatlog installs per-user, without
   administrator rights, so its own exe is in a folder your account can

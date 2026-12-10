@@ -136,7 +136,7 @@ heatlog update            # check GitHub for a newer version
 - [Configuration and storage](docs/configuration.md)
 - [Updates](docs/updates.md)
 - [Security](docs/security.md) - what heatlog trusts, what was tested, and
-  what it cannot protect against
+  what is out of scope
 - [Overhead](docs/overhead.md) - what monitoring costs, measured: under 1% of
   one CPU core while the app watches or records, 0.3% from the tray
 - [How it works](docs/how-it-works.md), building from source, and how this was built
