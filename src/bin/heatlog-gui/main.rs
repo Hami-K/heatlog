@@ -12,6 +12,8 @@ mod names;
 mod overview;
 mod pages;
 mod recordings;
+#[cfg(feature = "shots")]
+mod shots;
 mod single;
 mod splash;
 mod theme;
@@ -49,6 +51,8 @@ fn window_handle(cc: &eframe::CreationContext<'_>) -> Option<isize> {
 }
 
 fn main() -> Result<(), eframe::Error> {
+    #[cfg(feature = "shots")]
+    shots::from_args();
     // Started by Windows at sign-in: straight to the tray, no window.
     let in_tray = std::env::args().any(|a| a == heatlog::autostart::TRAY_ARG);
     if !single::claim() {
@@ -802,6 +806,10 @@ impl eframe::App for App {
         self.pace_frame();
         self.drain_events(ctx);
         self.recordings.drain();
+        #[cfg(feature = "shots")]
+        if self.splash.is_none() {
+            shots::tick(self, ctx);
+        }
         if let Ok(answer) = self.update_rx.try_recv() {
             self.update_checked = Some(match answer {
                 Ok(found) => {

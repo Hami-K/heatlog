@@ -1768,6 +1768,7 @@ dependencies = [
  "ctrlc",
  "eframe",
  "egui-phosphor",
+ "image",
  "nvml-wrapper",
  "ratatui",
  "raw-window-handle",
