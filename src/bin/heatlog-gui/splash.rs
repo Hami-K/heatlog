@@ -1,6 +1,7 @@
 //! The start-up screen: the flame scales in, sweeps left as the wordmark
 //! fades in, then the real start-up steps tick off under an activity bar
-//! with no made-up percentage. It stays at least 1.9 s, longer only while
+//! with no made-up percentage. It stays at least 3.5 s (1.9 s with
+//! Windows' animations off), so the finished steps can be read, longer only while
 //! a step heatlog cannot start without is still running, and never waits
 //! on the update check: that one carries on in the background.
 //!
@@ -17,6 +18,10 @@ pub const SIZE: egui::Vec2 = vec2(560.0, 340.0);
 const MIN_ON_SCREEN: f32 = 1.9;
 /// When the intro has finished drawing: the steps' fade-up ends here.
 const INTRO_END: f32 = 2.4;
+/// With the intro, the least time on screen: about a second to read the
+/// ticked-off steps once they have faded up, even when everything was
+/// ready at once.
+const MIN_WITH_INTRO: f32 = 3.5;
 /// The update check is waited for this long at most.
 const UPDATE_PATIENCE: f32 = 3.0;
 /// How long a CPU temperature source that should work gets to deliver.
@@ -245,7 +250,11 @@ impl Splash {
     /// Whether start-up is far enough along to show the main window.
     fn ready(&self) -> bool {
         let t = self.t();
-        let floor = if self.still { MIN_ON_SCREEN } else { INTRO_END };
+        let floor = if self.still {
+            MIN_ON_SCREEN
+        } else {
+            MIN_WITH_INTRO
+        };
         self.settings != Step::Running
             && self.sensors != Step::Running
             && self.temps != Step::Running
@@ -301,8 +310,9 @@ impl Splash {
         if self.closing.is_some() || (!self.still && (t < INTRO_END || bar)) {
             ctx.request_repaint();
         } else {
-            let wait =
-                (MIN_ON_SCREEN.max(if self.still { 0.0 } else { INTRO_END }) - self.t()).max(0.05);
+            let wait = (MIN_ON_SCREEN.max(if self.still { 0.0 } else { MIN_WITH_INTRO })
+                - self.t())
+            .max(0.05);
             ctx.request_repaint_after(Duration::from_secs_f32(wait));
         }
         false
