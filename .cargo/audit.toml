@@ -1,0 +1,8 @@
+# Advisories cargo audit may let through, each with the reason.
+[advisories]
+ignore = [
+    # quick-xml 0.30 comes in only through eframe's Linux (Wayland) side;
+    # the Windows build heatlog ships does not contain it.
+    "RUSTSEC-2026-0194",
+    "RUSTSEC-2026-0195",
+]

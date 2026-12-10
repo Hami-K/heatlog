@@ -34,3 +34,11 @@ jobs:
           '```' >> $env:GITHUB_STEP_SUMMARY
           Get-Content coverage.txt >> $env:GITHUB_STEP_SUMMARY
           '```' >> $env:GITHUB_STEP_SUMMARY
+  # Known vulnerabilities in any dependency fail the build. Exceptions,
+  # each with its reason, are in .cargo/audit.toml.
+  audit:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@cargo-audit
+      - run: cargo audit
