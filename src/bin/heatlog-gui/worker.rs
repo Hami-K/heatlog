@@ -3,6 +3,7 @@
 //! recording engine when told to.
 
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
@@ -60,6 +61,9 @@ pub enum Event {
     Tick(Box<Sample>),
     RecordingStarted {
         game: Option<String>,
+        /// When it began: the window may only hear of it later, after
+        /// sitting hidden in the tray.
+        started: Instant,
     },
     RecordingStopped {
         path: PathBuf,
@@ -164,6 +168,7 @@ fn run(ctx: egui::Context, cmds: Receiver<Cmd>, events: Sender<Event>) {
     let mut temp_worked = false;
     let mut hinted = false;
     let mut throttle = sensors.cpu_throttle();
+    let mut alerter = crate::alert::Alerter::default();
     let started = Instant::now();
     let mut tick: u32 = 1;
 
@@ -261,6 +266,19 @@ fn run(ctx: egui::Context, cmds: Receiver<Cmd>, events: Sender<Event>) {
             None => {}
         }
 
+        if recording.is_some() && cfg.heat_alerts {
+            let hot = crate::alert::hot(
+                &sample,
+                sensors.cpu_throttle().map(|t| t.celsius),
+                sensors.gpu_info().and_then(|g| g.slowdown_c),
+            );
+            let hwnd = crate::alert::WINDOW.load(Ordering::SeqCst);
+            if let Some(text) = alerter.check(hot, Instant::now()) {
+                if hwnd != 0 {
+                    crate::alert::notify(hwnd, "heatlog: running hot", &text);
+                }
+            }
+        }
         if let Some(rec) = &mut recording {
             rec.since_append += 1;
             let due = rec.since_append >= cfg.interval_secs.max(1);
@@ -294,7 +312,11 @@ fn run(ctx: egui::Context, cmds: Receiver<Cmd>, events: Sender<Event>) {
                 );
             }
         }
-        send(Event::Tick(Box::new(sample)));
+        // A hidden window draws nothing and so would never take these:
+        // they would pile up for as long as heatlog sat in the tray.
+        if !crate::tray::HIDDEN.load(Ordering::SeqCst) {
+            send(Event::Tick(Box::new(sample)));
+        }
 
         // After the sample is out, so a slow look for a source is absorbed
         // by the wait for the next tick instead of delaying a reading.
@@ -353,7 +375,11 @@ fn start_recording(
                 game,
                 since_append: interval_secs.saturating_sub(1), // record promptly
             });
-            send(Event::RecordingStarted { game: game_name });
+            crate::tray::RECORDING.store(true, std::sync::atomic::Ordering::SeqCst);
+            send(Event::RecordingStarted {
+                game: game_name,
+                started: Instant::now(),
+            });
         }
         Err(e) => send(Event::Error(format!("could not start recording: {e:#}"))),
     }
@@ -365,6 +391,7 @@ fn stop_recording(recording: &mut Option<Recording>, send: &impl Fn(Event)) {
     };
     let path = rec.writer.path().to_path_buf();
     let (samples, elapsed) = (rec.samples, rec.started.elapsed());
+    crate::tray::RECORDING.store(false, std::sync::atomic::Ordering::SeqCst);
     // Dropping the writer first closes the file, so it can be deleted.
     drop(rec);
     if too_short(samples, elapsed) {

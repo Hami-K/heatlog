@@ -980,6 +980,38 @@ pub fn settings(ui: &mut egui::Ui, app: &mut App) -> Option<Nav> {
         ui.add_space(GAP);
 
         card(ui, |ui| {
+            ui.label(RichText::new("Notification area").font(font::semibold(16.0)));
+            ui.checkbox(
+                &mut app.settings.tray,
+                "Keep heatlog running in the notification area when I close or minimise it",
+            );
+            let mut autostart = app.autostart;
+            if ui
+                .checkbox(
+                    &mut autostart,
+                    "Start heatlog with Windows, in the notification area",
+                )
+                .changed()
+            {
+                match heatlog::autostart::set(autostart) {
+                    Ok(()) => app.autostart = autostart,
+                    Err(e) => app.error = Some(format!("could not change the setting: {e:#}")),
+                }
+            }
+            ui.add(
+                egui::Label::new(
+                    RichText::new(
+                        "From the icon next to the clock: open heatlog, start or stop recording, or quit. Auto-record keeps watching for your games while the window is closed.",
+                    )
+                    .weak()
+                    .small(),
+                )
+                .wrap(),
+            );
+        });
+        ui.add_space(GAP);
+
+        card(ui, |ui| {
             ui.label(RichText::new("Heat alerts").font(font::semibold(16.0)));
             ui.checkbox(
                 &mut app.settings.heat_alerts,

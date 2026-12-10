@@ -12,7 +12,9 @@ mod names;
 mod overview;
 mod pages;
 mod recordings;
+mod splash;
 mod theme;
+mod tray;
 mod updater;
 mod view;
 mod worker;
@@ -46,17 +48,25 @@ fn window_handle(cc: &eframe::CreationContext<'_>) -> Option<isize> {
 }
 
 fn main() -> Result<(), eframe::Error> {
+    // Started by Windows at sign-in: straight to the tray, no window.
+    let in_tray = std::env::args().any(|a| a == heatlog::autostart::TRAY_ARG);
     // Left behind by an in-app update: Windows cannot delete a running
     // program, so the previous version is removed on the next start.
     heatlog::update::clean_old_files();
     refresh_installed_icon();
     set_app_user_model_id();
     let options = eframe::NativeOptions {
+        // Opens as the start-up screen: frameless, with see-through
+        // corners. It becomes the main window once start-up is done.
+        // Started in the tray, the same see-through window draws nothing
+        // for the one frame eframe shows before it can be hidden.
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1280.0, 800.0])
-            // Below this the sidebar and one column of cards stop fitting.
-            .with_min_inner_size([880.0, 600.0])
+            .with_inner_size(splash::SIZE)
+            .with_decorations(false)
+            .with_transparent(true)
+            .with_resizable(false)
             .with_icon(app_icon()),
+        centered: true,
         // A dashboard redraws a few times a second, so waiting for the
         // display's refresh buys nothing and some drivers burn CPU doing
         // it. The frame cap in `update` is what bounds the rate instead.
@@ -66,7 +76,15 @@ fn main() -> Result<(), eframe::Error> {
     eframe::run_native(
         "heatlog",
         options,
-        Box::new(|cc| Ok(Box::new(App::new(cc)))),
+        Box::new(move |cc| {
+            let mut app = App::new(cc, in_tray);
+            if in_tray {
+                app.show_tray_icon();
+            } else {
+                app.sync_tray_icon();
+            }
+            Ok(Box::new(app))
+        }),
     )
 }
 
@@ -215,6 +233,7 @@ pub struct SettingsDraft {
     pub pawnio_if_heatlog_unmaintained: bool,
     pub record_fps: bool,
     pub heat_alerts: bool,
+    pub tray: bool,
 }
 
 impl SettingsDraft {
@@ -232,6 +251,7 @@ impl SettingsDraft {
             pawnio_if_heatlog_unmaintained: cfg.pawnio_if_heatlog_unmaintained,
             record_fps: cfg.record_fps,
             heat_alerts: cfg.heat_alerts,
+            tray: cfg.tray,
         }
     }
 }
@@ -249,7 +269,6 @@ pub struct App {
     /// dropped out for a moment: shown greyed (see [`hold`]).
     pub stale: std::collections::HashSet<&'static str>,
     seen: hold::Seen,
-    alerter: alert::Alerter,
     /// The window, for notifications to come from.
     hwnd: Option<isize>,
     /// Whether the window has focus; drives how often it repaints.
@@ -285,6 +304,15 @@ pub struct App {
     /// Whether Windows is set to start heatlog elevated. Read once:
     /// only this page changes it.
     pub always_admin: bool,
+    /// Whether heatlog starts with Windows. Read once, like always_admin.
+    pub autostart: bool,
+    /// Whether the notification-area icon is up.
+    tray_icon: bool,
+    /// Started by Windows at sign-in: not shown until first opened.
+    offscreen: bool,
+    /// False until a window that started in the tray is opened.
+    moved_on_screen: bool,
+    ctx: egui::Context,
     /// Set when heatlog has asked Windows to start an elevated copy and
     /// is waiting a moment before closing itself.
     pending_close: bool,
@@ -303,10 +331,14 @@ pub struct App {
     /// How the update check answered: None until it has, then whether
     /// it reached GitHub. A failed check is not "up to date".
     update_checked: Option<Result<(), String>>,
+    /// The start-up screen, until start-up is done.
+    splash: Option<splash::Splash>,
+    /// For measuring start-up: whether the first reading has been shown.
+    ready_marked: bool,
 }
 
 impl App {
-    fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    fn new(cc: &eframe::CreationContext<'_>, in_tray: bool) -> Self {
         let cfg = heatlog::config::load_or_create().unwrap_or_default();
         let theme = theme::Choice::parse(&cfg.theme);
         theme::install(&cc.egui_ctx, theme);
@@ -326,6 +358,10 @@ impl App {
             .and_then(|dir| heatlog::session::delete_older_than(&dir, cfg.delete_after_days))
             .unwrap_or(0);
         let update_rx = spawn_update_check(&cfg, cc.egui_ctx.clone());
+        // Heat alerts come from the sampling thread, so they still fire
+        // while the window is hidden in the tray.
+        let hwnd = window_handle(cc);
+        alert::WINDOW.store(hwnd.unwrap_or(0), std::sync::atomic::Ordering::SeqCst);
         let (cmds, events) = worker::spawn(cc.egui_ctx.clone());
         Self {
             cmds,
@@ -344,6 +380,11 @@ impl App {
             installing: None,
             last_frame: Instant::now(),
             always_admin: heatlog::elevate::always_elevated(),
+            autostart: heatlog::autostart::enabled(),
+            tray_icon: false,
+            offscreen: in_tray,
+            moved_on_screen: !in_tray,
+            ctx: cc.egui_ctx.clone(),
             pending_close: false,
             last_probe: Instant::now(),
             install_error: None,
@@ -353,13 +394,14 @@ impl App {
             list_query: String::new(),
             list_filter: recordings::Filter::default(),
             update_checked: None,
+            splash: (!in_tray).then(|| splash::Splash::new(&cc.egui_ctx, cfg.check_updates)),
+            ready_marked: false,
             status: (pruned > 0).then(|| Status::new(format!("Deleted {pruned} old recording(s)"))),
             info: None,
             latest: None,
             stale: Default::default(),
             seen: Default::default(),
-            alerter: Default::default(),
-            hwnd: window_handle(cc),
+            hwnd,
             prev: None,
             sample_at: Instant::now(),
             focused: true,
@@ -446,6 +488,67 @@ impl App {
         let _ = self.cmds.send(cmd);
     }
 
+    /// Puts heatlog's icon in the notification area.
+    fn show_tray_icon(&mut self) {
+        if let (false, Some(hwnd)) = (self.tray_icon, self.hwnd) {
+            tray::install(hwnd, self.cmds.clone(), self.ctx.clone());
+            self.tray_icon = true;
+        }
+    }
+
+    /// The icon is there while tray mode is on, and while the window is
+    /// hidden in the tray whatever the setting.
+    pub fn sync_tray_icon(&mut self) {
+        let wanted = self.settings.tray || tray::HIDDEN.load(std::sync::atomic::Ordering::SeqCst);
+        match (wanted, self.tray_icon, self.hwnd) {
+            (true, false, _) => self.show_tray_icon(),
+            (false, true, Some(hwnd)) => {
+                tray::icon(hwnd, false);
+                self.tray_icon = false;
+            }
+            _ => {}
+        }
+    }
+
+    /// Closing or minimising sends heatlog to the tray, when that is on.
+    /// Returns true when the window has just been hidden.
+    fn send_to_tray(&mut self, ctx: &egui::Context) -> bool {
+        use std::sync::atomic::Ordering;
+        let Some(hwnd) = self.hwnd else {
+            return false;
+        };
+        if self.offscreen {
+            // Started by Windows: nothing drawn, and hidden as soon as
+            // eframe has shown the window the once it insists on.
+            if ctx.cumulative_pass_nr() == 0 {
+                ctx.request_repaint();
+            } else {
+                self.offscreen = false;
+                tray::hide(hwnd);
+            }
+            return true;
+        }
+        if !self.moved_on_screen && !tray::HIDDEN.load(Ordering::SeqCst) {
+            // First opened after a start in the tray.
+            self.moved_on_screen = true;
+            open_main_window(ctx);
+        }
+        if !self.settings.tray || tray::QUITTING.load(Ordering::SeqCst) {
+            return false;
+        }
+        let (close, minimised) =
+            ctx.input(|i| (i.viewport().close_requested(), i.viewport().minimized));
+        if close {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
+        if close || minimised == Some(true) {
+            self.show_tray_icon();
+            tray::hide(hwnd);
+            return true;
+        }
+        false
+    }
+
     pub fn save_settings(&mut self) {
         let mut cfg = heatlog::config::load_or_create().unwrap_or_default();
         cfg.games = self
@@ -465,6 +568,7 @@ impl App {
         cfg.pawnio_if_heatlog_unmaintained = self.settings.pawnio_if_heatlog_unmaintained;
         cfg.record_fps = self.settings.record_fps;
         cfg.heat_alerts = self.settings.heat_alerts;
+        cfg.tray = self.settings.tray;
         match heatlog::config::save(&cfg) {
             Ok(()) => {
                 self.settings_saved =
@@ -476,6 +580,7 @@ impl App {
                 // Reprobe re-reads the config, so a changed temperature
                 // source applies straight away.
                 self.send(worker::Cmd::Reprobe);
+                self.sync_tray_icon();
             }
             Err(e) => self.error = Some(format!("could not save settings: {e:#}")),
         }
@@ -541,12 +646,6 @@ impl App {
                     self.info = Some(*info);
                 }
                 worker::Event::Tick(sample) => {
-                    if self.latest.is_none() {
-                        // For measuring start-up: the first reading is on screen.
-                        if let Some(path) = std::env::var_os("HEATLOG_READY_FILE") {
-                            let _ = std::fs::write(path, "");
-                        }
-                    }
                     push(&mut self.hist.cpu_pct, f64::from(sample.cpu.usage_pct));
                     push(
                         &mut self.hist.cpu_ghz,
@@ -579,19 +678,6 @@ impl App {
                     if let Some(rec) = &mut self.recording {
                         rec.samples += 1;
                     }
-                    if self.recording.is_some() && self.settings.heat_alerts {
-                        let info = self.info.as_ref();
-                        let hot = alert::hot(
-                            &sample,
-                            info.and_then(|i| i.cpu_throttle).map(|t| t.celsius),
-                            info.and_then(|i| i.gpu.as_ref()).and_then(|g| g.slowdown_c),
-                        );
-                        if let (Some(text), Some(hwnd)) =
-                            (self.alerter.check(hot, Instant::now()), self.hwnd)
-                        {
-                            alert::notify(hwnd, "heatlog: running hot", &text);
-                        }
-                    }
                     let mut sample = *sample;
                     self.stale = hold::hold(
                         &mut sample,
@@ -603,10 +689,10 @@ impl App {
                     self.sample_at = Instant::now();
                     self.latest = Some(sample);
                 }
-                worker::Event::RecordingStarted { game } => {
+                worker::Event::RecordingStarted { game, started } => {
                     self.status = None;
                     self.recording = Some(RecordingUi {
-                        started: Instant::now(),
+                        started,
                         samples: 0,
                         game,
                     });
@@ -660,6 +746,15 @@ impl App {
 }
 
 impl eframe::App for App {
+    /// See-through around the start-up screen's rounded corners; the
+    /// window is opaque from then on.
+    fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
+        match self.splash.is_some() || self.offscreen {
+            true => [0.0; 4],
+            false => visuals.panel_fill.to_normalized_gamma_f32(),
+        }
+    }
+
     /// The sensor thread is not joined on exit, so its PresentMon trace
     /// session would outlive heatlog; end it here.
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -720,6 +815,33 @@ impl eframe::App for App {
                         self.install_error = Some(reason);
                     }
                 }
+            }
+        }
+        if self.send_to_tray(ctx) {
+            return;
+        }
+        if let Some(splash) = &mut self.splash {
+            if let Some(info) = &self.info {
+                splash.sensors = splash::Step::Done;
+                splash.sensors_found = sensors_found(info);
+            }
+            if let Some(answer) = &self.update_checked {
+                splash.updates = match answer {
+                    Ok(()) => splash::Step::Done,
+                    Err(e) => splash::Step::Failed(short_reason(e)),
+                };
+            }
+            if splash.show(ctx) {
+                self.splash = None;
+                open_main_window(ctx);
+            }
+            return;
+        }
+        if !self.ready_marked && self.latest.is_some() {
+            // For measuring start-up: the first reading is on screen.
+            self.ready_marked = true;
+            if let Some(path) = std::env::var_os("HEATLOG_READY_FILE") {
+                let _ = std::fs::write(path, "");
             }
         }
         if self.pending_close {
@@ -1275,6 +1397,49 @@ fn nav_item(ui: &mut egui::Ui, selected: bool, item: &NavItem) -> bool {
         );
     }
     response.clicked()
+}
+
+/// Turns the start-up screen into the main window: framed, resizable,
+/// full size and centred on the same monitor.
+fn open_main_window(ctx: &egui::Context) {
+    use egui::ViewportCommand as V;
+    let size = egui::vec2(1280.0, 800.0);
+    ctx.send_viewport_cmd(V::Decorations(true));
+    ctx.send_viewport_cmd(V::Resizable(true));
+    // Below this the sidebar and one column of cards stop fitting.
+    ctx.send_viewport_cmd(V::MinInnerSize(egui::vec2(880.0, 600.0)));
+    ctx.send_viewport_cmd(V::InnerSize(size));
+    if let Some(monitor) = ctx.input(|i| i.viewport().monitor_size) {
+        let at = ((monitor - size) / 2.0).max(egui::Vec2::ZERO);
+        ctx.send_viewport_cmd(V::OuterPosition(at.to_pos2()));
+    }
+    ctx.request_repaint();
+}
+
+/// The sources the start-up screen lists, e.g. "PawnIO, NVIDIA, Windows".
+fn sensors_found(info: &worker::Info) -> String {
+    let gpu = info.gpu.as_ref().map(|g| match g.source {
+        "NVML" => "NVIDIA",
+        other => other,
+    });
+    let mut found: Vec<&str> = info.cpu_temp_source.into_iter().chain(gpu).collect();
+    if !found.contains(&"Windows") {
+        found.push("Windows");
+    }
+    found.join(", ")
+}
+
+/// A failed update check in a few words, for the start-up screen.
+fn short_reason(error: &str) -> String {
+    let e = error.to_ascii_lowercase();
+    if ["dns", "resolve", "connect", "timed out", "network"]
+        .iter()
+        .any(|w| e.contains(w))
+    {
+        "no internet connection".to_string()
+    } else {
+        "could not reach GitHub".to_string()
+    }
 }
 
 /// Asks GitHub for a newer release, off the UI thread. Opt-out via

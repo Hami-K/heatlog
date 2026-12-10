@@ -46,6 +46,9 @@ pub struct Config {
     /// A Windows notification while recording when the CPU or GPU runs
     /// at its heat limit.
     pub heat_alerts: bool,
+    /// Closing or minimising the window keeps heatlog running in the
+    /// notification area instead.
+    pub tray: bool,
 }
 
 impl Default for Config {
@@ -65,6 +68,7 @@ impl Default for Config {
             theme: "system".to_string(),
             record_fps: true,
             heat_alerts: true,
+            tray: false,
         }
     }
 }
@@ -150,6 +154,10 @@ record_fps = true
 # While recording, a Windows notification when the CPU or GPU stays at its
 # heat limit for 10 seconds; at most one every 10 minutes.
 heat_alerts = true
+
+# Closing or minimising the desktop app keeps it running in the
+# notification area (next to the clock), where auto-record goes on working.
+tray = false
 "#;
 
 /// The version that last ran. Kept beside the config rather than in it:

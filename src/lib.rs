@@ -1,3 +1,4 @@
+pub mod autostart;
 pub mod capabilities;
 pub mod config;
 pub mod driver_safety;

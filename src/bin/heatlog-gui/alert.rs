@@ -1,7 +1,11 @@
 //! A Windows notification while recording, when the CPU or GPU runs at
 //! its heat limit for a while: once, then quiet for [`COOLDOWN`].
 
+use std::sync::atomic::AtomicIsize;
 use std::time::{Duration, Instant};
+
+/// heatlog's window, which notifications come from; 0 until it exists.
+pub static WINDOW: AtomicIsize = AtomicIsize::new(0);
 
 use heatlog::session::Sample;
 
