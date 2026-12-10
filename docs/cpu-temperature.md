@@ -1,4 +1,5 @@
 # CPU temperature and fans
+<!-- summary: Why Windows hides CPU temperature, and the three ways heatlog can read it. -->
 
 [Back to the README](../README.md)
 

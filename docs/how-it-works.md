@@ -1,4 +1,5 @@
 # How it works
+<!-- summary: Where each reading comes from, and how to build heatlog yourself. -->
 
 [Back to the README](../README.md)
 

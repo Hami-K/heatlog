@@ -174,7 +174,7 @@ h2 .ro { font-size: 20px; line-height: 32px; padding: 0 8px; }
 .actions { display: flex; flex-wrap: wrap; gap: 12px; }
 .shot {
   margin: 0; border-radius: 14px; overflow: hidden; border: 1px solid var(--line);
-  box-shadow: var(--shadow); background: var(--surface); aspect-ratio: 1920 / 1200;
+  box-shadow: var(--shadow); background: var(--surface); aspect-ratio: 1920 / 1180;
 }
 
 .feats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 48px; padding-top: 96px; }
@@ -187,6 +187,8 @@ h2 .ro { font-size: 20px; line-height: 32px; padding: 0 8px; }
 .trace-head p { color: var(--text-2); }
 .trace-head .note { color: var(--text-3); font-size: 14px; }
 .shot, .chart-shot { line-height: 0; }
+/* Tap to open full size, only where a screenshot is too small to read. */
+@media (min-width: 861px) { a.zoom { pointer-events: none; } }
 .chart-shot { margin: 0; border-radius: 16px; overflow: hidden; border: 1px solid var(--line); box-shadow: var(--shadow); }
 
 .get {

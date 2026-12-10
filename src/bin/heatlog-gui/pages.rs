@@ -1021,7 +1021,7 @@ pub fn settings(ui: &mut egui::Ui, app: &mut App) -> Option<Nav> {
             ui.add(
                 egui::Label::new(
                     RichText::new(
-                        "heatlog reads frames through Intel's PresentMon, which watches the events Windows already reports about each frame. It never touches the game, so there is nothing for an anti-cheat to object to. Watching those events needs administrator rights, so FPS only appears when heatlog is started as administrator; it never asks on its own. The first time, heatlog downloads PresentMon (MIT licence) from Intel's GitHub release and checks it against a fixed checksum.",
+                        "heatlog reads frames through Intel's PresentMon, which watches the events Windows already reports about each frame. It never touches the game's process and draws no overlay, so it is designed to stay out of anti-cheat's way. Watching those events needs administrator rights, so FPS only appears when heatlog is started as administrator; it never asks on its own. The first time, heatlog downloads PresentMon (MIT licence) from Intel's GitHub release and checks it against a fixed checksum.",
                     )
                     .weak()
                     .small(),

@@ -115,8 +115,9 @@ def asset(r, name):
 
 
 def release_notes(body):
-    # "Download ... below" only fits GitHub's own release page.
-    body = re.sub(r"^Download heatlog-setup\.exe below[^\n]*\n+", "", (body or "").replace("\ufeff", ""), flags=re.M)
+    # Lines about the files "below" or "here" only fit GitHub's own release page.
+    body = re.sub(r"^(Download heatlog-setup\.exe below|SHA256SUMS\.txt lists the checksum of every file here)[^\n]*\n*",
+                  "", (body or "").replace("\ufeff", ""), flags=re.M)
     return md(re.sub(r"\[([^\]]+)\]\(([^)\s]+)\)", doc_link, body))
 
 
@@ -150,8 +151,11 @@ def read_doc(slug):
     text = re.sub(r"^\[Back to the README\]\(\.\./README\.md\)\s*\n", "", text, flags=re.M)
     title = re.match(r"#\s+(.+)", text).group(1).strip()
     text = re.sub(r"\[([^\]]+)\]\(([^)\s]+)\)", doc_link, text)
+    # A doc's card line: its "<!-- summary: ... -->", hidden on GitHub.
+    summary = re.search(r"<!--\s*summary:\s*(.*?)\s*-->", text, re.S)
+    text = re.sub(r"<!--\s*summary:.*?-->\s*\n", "", text, flags=re.S)
     body = md(text)
-    intro = re.sub(r"<[^>]+>", "", re.search(r"<p>(.*?)</p>", body, re.S).group(1))
+    intro = summary.group(1) if summary else re.sub(r"<[^>]+>", "", re.search(r"<p>(.*?)</p>", body, re.S).group(1))
     return title, body, " ".join(intro.split())
 
 
@@ -399,13 +403,14 @@ def build_docs():
 def build_home(stable):
     setup = asset(stable, "heatlog-setup.exe")
     dl_meta = f'{ro("v" + version(stable))} {ro(mb(setup["size"]))} <span>Windows 10 and 11</span>' if setup else ""
-    shot = lambda theme: (f'<img class="only-{theme}" src="{BASE}img/overview-{theme}.png" width="1920" height="1200" '  # noqa: E731
+    # On phones a tap opens a screenshot full size; see a.zoom in the CSS.
+    shot = lambda theme: (f'<a class="zoom only-{theme}" href="{BASE}img/overview-{theme}.png"><img src="{BASE}img/overview-{theme}.png" width="1920" height="1180" '  # noqa: E731
                           f'loading="lazy" alt="heatlog\'s Overview page, live: CPU and GPU temperature with the headroom left before each slows down, '
-                          f'and cards for usage, speed, memory and GPU power">')
-    chart = lambda theme: (f'<img class="only-{theme}" src="{BASE}img/report-chart-{theme}.png" width="1416" height="528" '  # noqa: E731
+                          f'and cards for usage, speed, memory and GPU power"></a>')
+    chart = lambda theme: (f'<a class="zoom only-{theme}" href="{BASE}img/report-chart-{theme}.png"><img src="{BASE}img/report-chart-{theme}.png" width="1416" height="528" '  # noqa: E731
                            'loading="lazy" alt="heatlog\'s GPU temperature chart for a 44-minute session: it climbs to '
                            'about 85 °C in five minutes, steps up past the dashed heat limit at 17 minutes, and eight '
-                           'numbered bands mark where the GPU slowed itself down">')
+                           'numbered bands mark where the GPU slowed itself down"></a>')
     page("", "", f"""<section class="hero wrap">
   <div class="hero-text rise">
     <h1>Know why your game slowed down</h1>
@@ -426,9 +431,9 @@ def build_home(stable):
   <div class="feat"><h2>Explains every slowdown in plain words</h2><p>The GPU hit its heat limit,
   the fans were already flat out, the laptop was on battery, Windows Update was busy, and what
   the frame rate did meanwhile.</p></div>
-  <div class="feat"><h2>Stays out of the game</h2><p>It reads sensors and Windows' own frame
-  events, never touches the game's process and draws no overlay, so anti-cheat has nothing to
-  object to.</p></div>
+  <div class="feat"><h2>Stays out of the game</h2><p>Designed to stay out of anti-cheat's way:
+  it reads sensors and Windows' own frame events, never touches the game's process and draws
+  no overlay.</p></div>
 </section>
 
 <section class="wrap trace-sec">

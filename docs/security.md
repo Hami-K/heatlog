@@ -1,4 +1,5 @@
 # Security
+<!-- summary: What heatlog reads, downloads and starts, and how each is kept safe. -->
 
 [Back to the README](../README.md)
 

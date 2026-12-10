@@ -1,4 +1,5 @@
 # Is that driver still safe?
+<!-- summary: How heatlog checks the PawnIO driver before it trusts it. -->
 
 [Back to the README](../README.md)
 

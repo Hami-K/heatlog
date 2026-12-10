@@ -1,4 +1,5 @@
 # Configuration and storage
+<!-- summary: Where settings and recordings are kept, and what each setting does. -->
 
 [Back to the README](../README.md)
 

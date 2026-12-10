@@ -1,4 +1,5 @@
 # Overhead
+<!-- summary: How much processor, memory and disk heatlog itself uses. -->
 
 [Back to the README](../README.md)
 

@@ -1,4 +1,5 @@
 # Updates
+<!-- summary: How heatlog finds, checks and installs a new release. -->
 
 [Back to the README](../README.md)
 

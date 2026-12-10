@@ -1,4 +1,5 @@
 # Possible causes, and your privacy
+<!-- summary: How reports explain a slowdown, and what they note about other programs. -->
 
 [Back to the README](../README.md)
 
