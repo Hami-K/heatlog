@@ -9,6 +9,8 @@
   <p><strong>heatlog records your PC's temperatures, speeds and FPS while you
   game, then tells you in plain words why it slowed down.</strong></p>
 
+  <p><a href="https://hami-k.github.io/heatlog/">hami-k.github.io/heatlog</a></p>
+
   <p>
     <a href="https://github.com/Hami-K/heatlog/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Hami-K/heatlog"></a>
     <a href="https://github.com/Hami-K/heatlog/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/Hami-K/heatlog/total"></a>
