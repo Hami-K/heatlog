@@ -13,3 +13,6 @@ Thumbs.db
 
 # Installer output
 /installer/dist
+
+# Website build output
+/site/_out
