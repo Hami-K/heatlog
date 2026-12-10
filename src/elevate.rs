@@ -3,20 +3,21 @@
 //! PawnIO's device is open to administrators only, so heatlog can read
 //! the CPU's own temperature registers only when it happens to be
 //! elevated. heatlog never forces that: this module is the user asking
-//! for it, either once (restart now) or from then on (a Windows
-//! compatibility flag on this executable, for this user).
+//! for it, either once (restart now) or from then on (a setting).
 //!
-//! The flag is the same one the Compatibility tab in a file's
-//! properties sets. It is per-user, needs no administrator rights to
-//! set, and survives heatlog updating itself because the path does not
-//! change.
+//! "From then on" is heatlog asking Windows itself at start-up, rather
+//! than a compatibility flag on the exe: Windows silently skips a sign-in
+//! program flagged that way, while heatlog asking works from sign-in too.
+//! Never a scheduled task with highest privileges: heatlog lives in a
+//! folder the user can write to, so that would hand administrator rights,
+//! unasked, to whatever replaced the exe.
 
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 
+/// Where versions before 0.5.2 recorded "always run as administrator".
 const LAYERS_KEY: &str = r"HKCU\Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers";
-const RUN_AS_ADMIN: &str = "~ RUNASADMIN";
 
 /// This program's own path.
 pub fn exe() -> Result<PathBuf> {
@@ -51,22 +52,31 @@ pub fn is_elevated() -> bool {
     }
 }
 
-/// Whether Windows has been told to always start heatlog elevated.
+/// Whether the user asked for heatlog to always start elevated.
 pub fn always_elevated() -> bool {
-    let Ok(path) = exe() else {
-        return false;
-    };
-    crate::update::reg_value(LAYERS_KEY, &path.to_string_lossy())
-        .is_some_and(|value| value.to_ascii_uppercase().contains("RUNASADMIN"))
+    crate::config::load_or_create().is_ok_and(|cfg| cfg.always_admin)
 }
 
-/// Turns the "always run as administrator" flag on or off for this user
-/// and this executable.
 pub fn set_always_elevated(on: bool) -> Result<()> {
-    let path = exe()?;
+    let mut cfg = crate::config::load_or_create()?;
+    cfg.always_admin = on;
+    crate::config::save(&cfg)
+}
+
+/// Moves a compatibility flag set by an older heatlog into the setting,
+/// once. Left in place, the flag would go on stopping heatlog from
+/// starting with Windows.
+pub fn migrate_compat_flag() {
+    let Ok(path) = exe() else { return };
     let path = path.to_string_lossy().to_string();
-    let args: Vec<&str> = match on {
-        true => vec![
+    let flagged = crate::update::reg_value(LAYERS_KEY, &path)
+        .is_some_and(|value| value.to_ascii_uppercase().contains("RUNASADMIN"));
+    if flagged
+        && crate::update::reg(&["delete", LAYERS_KEY, "/v", &path, "/f"]).is_some()
+        && set_always_elevated(true).is_err()
+    {
+        // The flag is gone but the setting did not save: put it back.
+        crate::update::reg(&[
             "add",
             LAYERS_KEY,
             "/v",
@@ -74,34 +84,15 @@ pub fn set_always_elevated(on: bool) -> Result<()> {
             "/t",
             "REG_SZ",
             "/d",
-            RUN_AS_ADMIN,
+            "~ RUNASADMIN",
             "/f",
-        ],
-        false => vec!["delete", LAYERS_KEY, "/v", &path, "/f"],
-    };
-    // Deleting a value that was never there fails, which is fine: the
-    // end state is what was asked for.
-    if crate::update::reg(&args).is_none() && on {
-        anyhow::bail!("Windows would not record the setting");
+        ]);
     }
-    Ok(())
 }
 
-/// Starts a fresh heatlog with administrator rights. The caller closes
-/// this one; Windows shows the usual prompt, and declining it simply
-/// leaves the current heatlog running.
-pub fn restart_as_admin() -> Result<()> {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let path = exe()?;
-    std::process::Command::new("powershell")
-        .args([
-            "-NoProfile",
-            "-Command",
-            &format!("Start-Process -Verb RunAs -FilePath '{}'", path.display()),
-        ])
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn()
-        .context("asking Windows to restart heatlog as administrator")?;
-    Ok(())
+/// Starts a fresh heatlog with administrator rights, passing it `params`
+/// (heatlog's own flags). Windows asks first: `Ok(false)` when the user
+/// says no, and this heatlog should carry on as it is.
+pub fn restart_as_admin(params: &str) -> Result<bool> {
+    crate::shell::run_as_admin(&exe()?, params)
 }

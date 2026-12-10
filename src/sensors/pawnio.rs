@@ -509,10 +509,7 @@ pub fn ensure_modules() -> Result<()> {
 fn extract(archive: &Path, dir: &Path) -> Result<()> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let tar = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into()))
-        .join("System32")
-        .join("tar.exe");
-    let status = std::process::Command::new(tar)
+    let status = std::process::Command::new(crate::shell::system32("tar.exe"))
         .arg("-xf")
         .arg(archive)
         .arg("-C")

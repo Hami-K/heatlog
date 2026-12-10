@@ -50,6 +50,18 @@ fn window_handle(cc: &eframe::CreationContext<'_>) -> Option<isize> {
 fn main() -> Result<(), eframe::Error> {
     // Started by Windows at sign-in: straight to the tray, no window.
     let in_tray = std::env::args().any(|a| a == heatlog::autostart::TRAY_ARG);
+    heatlog::elevate::migrate_compat_flag();
+    // Asked for in Settings. Said no to, heatlog simply starts as it is.
+    if heatlog::elevate::always_elevated()
+        && !heatlog::elevate::is_elevated()
+        && heatlog::elevate::restart_as_admin(match in_tray {
+            true => heatlog::autostart::TRAY_ARG,
+            false => "",
+        })
+        .unwrap_or(false)
+    {
+        return Ok(());
+    }
     // Left behind by an in-app update: Windows cannot delete a running
     // program, so the previous version is removed on the next start.
     heatlog::update::clean_old_files();
@@ -104,7 +116,7 @@ fn refresh_installed_icon() {
         && std::fs::read(&ico).ok().as_deref() != Some(ICON)
         && std::fs::write(&ico, ICON).is_ok()
     {
-        let _ = std::process::Command::new("ie4uinit.exe")
+        let _ = std::process::Command::new(heatlog::shell::system32("ie4uinit.exe"))
             .arg("-show")
             .spawn();
     }
@@ -459,11 +471,9 @@ impl App {
         if self.recording.is_some() {
             return;
         }
-        match heatlog::elevate::restart_as_admin() {
-            Ok(()) => {
-                self.set_status("Starting heatlog as administrator - accept the prompt.");
-                self.pending_close = true;
-            }
+        match heatlog::elevate::restart_as_admin("") {
+            Ok(true) => self.pending_close = true,
+            Ok(false) => self.set_status("heatlog carries on without administrator rights."),
             Err(e) => self.error = Some(format!("{e:#}")),
         }
     }

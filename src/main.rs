@@ -92,11 +92,7 @@ fn main() -> Result<()> {
                 std::fs::write(&out, page)?;
                 println!("Wrote {}", out.display());
                 if open {
-                    // `start` must go through cmd; the empty "" is its window title.
-                    std::process::Command::new("cmd")
-                        .args(["/C", "start", ""])
-                        .arg(&out)
-                        .spawn()?;
+                    heatlog::shell::open(&out);
                 }
             } else {
                 print!("{}", report::text(&summary));

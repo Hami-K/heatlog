@@ -782,7 +782,12 @@ pub const PAWNIO_ID: &str = "namazso.PawnIO";
 /// `action` is winget's own ("install" or "upgrade") and `id` is the
 /// official package. heatlog never ships these programs itself.
 pub fn winget(action: &str, id: &str) -> Result<(), String> {
-    let output = std::process::Command::new("winget")
+    // Where Windows installs winget's alias, by full path: a bare name is
+    // looked up next to heatlog first.
+    let winget = std::env::var_os("LOCALAPPDATA")
+        .map(|dir| std::path::PathBuf::from(dir).join(r"Microsoft\WindowsApps\winget.exe"))
+        .ok_or_else(|| "winget is not available on this PC".to_string())?;
+    let output = std::process::Command::new(winget)
         .args([
             action,
             "--id",
@@ -813,24 +818,17 @@ pub fn winget(action: &str, id: &str) -> Result<(), String> {
 }
 
 pub fn open_url(url: &str) {
-    let _ = std::process::Command::new("cmd")
-        .args(["/C", "start", ""])
-        .arg(url)
-        .spawn();
+    heatlog::shell::open(url);
 }
 
 /// Starts LibreHardwareMonitor with administrator rights, which it needs
 /// to read sensors. Returns the path it launched.
 pub fn start_lhm(path: &std::path::Path) -> Result<(), String> {
-    std::process::Command::new("powershell")
-        .args([
-            "-NoProfile",
-            "-Command",
-            &format!("Start-Process -Verb RunAs -FilePath '{}'", path.display()),
-        ])
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| format!("could not start LibreHardwareMonitor: {e}"))
+    match heatlog::shell::run_as_admin(path, "") {
+        Ok(true) => Ok(()),
+        Ok(false) => Err("LibreHardwareMonitor was not given administrator rights".to_string()),
+        Err(e) => Err(format!("could not start LibreHardwareMonitor: {e:#}")),
+    }
 }
 
 // ------------------------------------------------------------------ settings
@@ -1001,7 +999,7 @@ pub fn settings(ui: &mut egui::Ui, app: &mut App) -> Option<Nav> {
             ui.add(
                 egui::Label::new(
                     RichText::new(
-                        "From the icon next to the clock: open heatlog, start or stop recording, or quit. Auto-record keeps watching for your games while the window is closed. Windows does not start programs that always ask for administrator rights when you sign in, so this does nothing while \"Always start heatlog as administrator\" is on.",
+                        "From the icon next to the clock: open heatlog, start or stop recording, or quit. Auto-record keeps watching for your games while the window is closed. With \"Always start heatlog as administrator\" on, Windows asks for permission when you sign in.",
                     )
                     .weak()
                     .small(),
@@ -1125,7 +1123,7 @@ pub fn settings(ui: &mut egui::Ui, app: &mut App) -> Option<Nav> {
             }
             ui.label(
                 RichText::new(
-                    "Windows will show its permission prompt each time heatlog starts. This is the same switch as the Compatibility tab in heatlog's file properties, and it applies to this user account only.",
+                    "Windows will show its permission prompt each time heatlog starts, at sign-in too if heatlog starts with Windows.",
                 )
                 .weak()
                 .small(),

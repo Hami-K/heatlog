@@ -49,6 +49,8 @@ pub struct Config {
     /// Closing or minimising the window keeps heatlog running in the
     /// notification area instead.
     pub tray: bool,
+    /// heatlog asks Windows for administrator rights each time it starts.
+    pub always_admin: bool,
 }
 
 impl Default for Config {
@@ -69,6 +71,7 @@ impl Default for Config {
             record_fps: true,
             heat_alerts: true,
             tray: false,
+            always_admin: false,
         }
     }
 }
@@ -158,6 +161,11 @@ heat_alerts = true
 # Closing or minimising the desktop app keeps it running in the
 # notification area (next to the clock), where auto-record goes on working.
 tray = false
+
+# Ask Windows for administrator rights each time heatlog starts, so it can
+# read the CPU's own temperature through PawnIO. Windows shows its
+# permission prompt, at sign-in too when heatlog starts with Windows.
+always_admin = false
 "#;
 
 /// The version that last ran. Kept beside the config rather than in it:

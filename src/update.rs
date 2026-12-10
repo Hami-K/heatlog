@@ -366,7 +366,7 @@ pub(crate) fn reg(args: &[&str]) -> Option<String> {
     use std::os::windows::process::CommandExt;
     // Without this a console window flashes up over the app.
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let output = std::process::Command::new("reg")
+    let output = std::process::Command::new(crate::shell::system32("reg.exe"))
         .args(args)
         .creation_flags(CREATE_NO_WINDOW)
         .output()

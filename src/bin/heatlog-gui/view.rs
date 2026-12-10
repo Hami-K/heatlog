@@ -1113,11 +1113,7 @@ fn export_html(loaded: &Loaded) -> Result<String, String> {
         .and_then(|html| std::fs::write(&path, html).map_err(Into::into))
     {
         Ok(()) => {
-            // `start` must go through cmd; the empty "" is its window title.
-            let _ = std::process::Command::new("cmd")
-                .args(["/C", "start", ""])
-                .arg(&path)
-                .spawn();
+            heatlog::shell::open(&path);
             Ok(format!("Wrote {}", path.display()))
         }
         Err(e) => Err(format!("Export failed: {e:#}")),
