@@ -64,9 +64,6 @@ be made to delete anything.
   administrator rights, so its own exe is in a folder your account can
   write to. Such a program could replace heatlog and wait for you to accept
   the permission prompt. That is true of every app installed this way.
-- **heatlog's GitHub account being taken over.** Updates are checked against
-  checksums published in the same release, which catches a damaged download
-  but not a malicious release. heatlog's exe is not code-signed yet.
 - **Files an elevated heatlog writes in `%APPDATA%`** (recordings, the
   first download of PresentMon or the modules) are written to paths a
   program running as you could redirect. The names and contents are
