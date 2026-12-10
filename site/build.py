@@ -9,6 +9,7 @@ Docs pages come from docs/*.md, which stay the only copy of that text.
 """
 import argparse
 import datetime as dt
+import hashlib
 import html
 import json
 import os
@@ -34,6 +35,10 @@ DOC_GROUPS = [
 ]
 # Kept out of git (.git/info/exclude), so never published.
 PRIVATE_DOCS = {"overlay-plan"}
+
+# Changes whenever the CSS or JS does, so browsers never keep an old copy.
+ASSET_V = hashlib.sha256(b"".join(
+    (SITE / "static" / f).read_bytes() for f in ["style.css", "theme.js", "site.js"])).hexdigest()[:10]
 
 CSP = ("default-src 'self'; img-src 'self'; style-src 'self'; font-src 'self'; "
        "script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'")
@@ -184,9 +189,9 @@ def page(path, title, body, *, section="", desc=""):
 <meta name="description" content="{esc(desc)}">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="{BASE}icon.png">
-<link rel="stylesheet" href="{BASE}style.css">
-<script src="{BASE}theme.js"></script>
-<script src="{BASE}site.js" defer></script>
+<link rel="stylesheet" href="{BASE}style.css?v={ASSET_V}">
+<script src="{BASE}theme.js?v={ASSET_V}"></script>
+<script src="{BASE}site.js?v={ASSET_V}" defer></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -397,6 +402,10 @@ def build_home(stable):
     shot = lambda theme: (f'<img class="only-{theme}" src="{BASE}img/overview-{theme}.png" width="1920" height="1200" '  # noqa: E731
                           f'loading="lazy" alt="heatlog\'s Overview page, live: CPU and GPU temperature with the headroom left before each slows down, '
                           f'and cards for usage, speed, memory and GPU power">')
+    chart = lambda theme: (f'<img class="only-{theme}" src="{BASE}img/report-chart-{theme}.png" width="1416" height="528" '  # noqa: E731
+                           'loading="lazy" alt="heatlog\'s GPU temperature chart for a 44-minute session: it climbs to '
+                           'about 85 °C in five minutes, steps up past the dashed heat limit at 17 minutes, and eight '
+                           'numbered bands mark where the GPU slowed itself down">')
     page("", "", f"""<section class="hero wrap">
   <div class="hero-text rise">
     <h1>Know why your game slowed down</h1>
@@ -431,8 +440,7 @@ def build_home(stable):
     <p class="note">A sample session, generated to match a real i7-13700HX and RTX 4060 laptop,
     so every feature shows at once.</p>
   </div>
-  <figure class="chart-shot"><img src="{BASE}img/report-chart.png" width="1416" height="528" loading="lazy"
-    alt="heatlog's GPU temperature chart for a 44-minute session: it climbs to about 85 °C in five minutes, steps up past the dashed heat limit at 17 minutes, and eight numbered bands mark where the GPU slowed itself down"></figure>
+  <figure class="chart-shot">{chart("dark")}{chart("light")}</figure>
 </section>
 
 <section class="wrap"><div class="get">
