@@ -29,8 +29,10 @@ can be edited from the app's Settings page:
   runs as administrator (default true)
 - `heat_alerts` - a notification while recording when the CPU or GPU stays
   at its heat limit (default true)
-- `tray` - closing or minimising the app keeps it in the notification area
-  (default false)
+- `on_close` - what closing the app's window does: `"ask"` (default),
+  `"tray"` to keep it running in the notification area (minimising goes
+  there too), or `"exit"`. A config from before 0.5.4 with `tray = true`
+  reads as `"tray"`
 - `always_admin` - heatlog asks Windows for administrator rights each time
   it starts (default false)
 

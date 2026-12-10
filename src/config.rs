@@ -46,8 +46,12 @@ pub struct Config {
     /// A Windows notification while recording when the CPU or GPU runs
     /// at its heat limit.
     pub heat_alerts: bool,
-    /// Closing or minimising the window keeps heatlog running in the
-    /// notification area instead.
+    /// What closing the window does: "ask", "tray" (keep running in the
+    /// notification area, minimising too) or "exit".
+    pub on_close: String,
+    /// Before 0.5.4: true meant what `on_close = "tray"` means now. Read
+    /// once to carry the choice over, never written again.
+    #[serde(skip_serializing)]
     pub tray: bool,
     /// heatlog asks Windows for administrator rights each time it starts.
     pub always_admin: bool,
@@ -70,13 +74,45 @@ impl Default for Config {
             theme: "system".to_string(),
             record_fps: true,
             heat_alerts: true,
+            on_close: "ask".to_string(),
             tray: false,
             always_admin: false,
         }
     }
 }
 
+/// What closing heatlog's window does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OnClose {
+    Ask,
+    Tray,
+    Exit,
+}
+
+impl OnClose {
+    /// Anything unknown asks, which never loses a recording or the app.
+    pub fn parse(text: &str) -> Self {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "tray" => OnClose::Tray,
+            "exit" => OnClose::Exit,
+            _ => OnClose::Ask,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            OnClose::Ask => "ask",
+            OnClose::Tray => "tray",
+            OnClose::Exit => "exit",
+        }
+    }
+}
+
 impl Config {
+    pub fn on_close(&self) -> OnClose {
+        OnClose::parse(&self.on_close)
+    }
+
     /// Where session files live: the config override if set, else
     /// `<app data>\heatlog\sessions`.
     pub fn sessions_dir(&self) -> Result<PathBuf> {
@@ -158,9 +194,10 @@ record_fps = true
 # heat limit for 10 seconds; at most one every 10 minutes.
 heat_alerts = true
 
-# Closing or minimising the desktop app keeps it running in the
-# notification area (next to the clock), where auto-record goes on working.
-tray = false
+# What closing the desktop app's window does: "ask" each time, "tray" to
+# keep it running in the notification area (next to the clock, where
+# auto-record goes on working; minimising goes there too), or "exit".
+on_close = "ask"
 
 # Ask Windows for administrator rights each time heatlog starts, so it can
 # read the CPU's own temperature through PawnIO. Windows shows its
@@ -200,7 +237,17 @@ pub fn load_or_create() -> Result<Config> {
         println!("Created default config at {}", path.display());
     }
     let text = fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
-    toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))
+    parse(&text).with_context(|| format!("parsing {}", path.display()))
+}
+
+fn parse(text: &str) -> Result<Config, toml::de::Error> {
+    let mut cfg: Config = toml::from_str(text)?;
+    // A config from before 0.5.4 has `tray` and no `on_close`.
+    let table: toml::Table = toml::from_str(text)?;
+    if cfg.tray && !table.contains_key("on_close") {
+        cfg.on_close = OnClose::Tray.as_str().to_string();
+    }
+    Ok(cfg)
 }
 
 /// Writes settings changed in the app. The comments from the default
@@ -218,6 +265,18 @@ pub fn save(cfg: &Config) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_old_tray_setting_carries_over_to_on_close() {
+        assert_eq!(parse("tray = true").unwrap().on_close(), OnClose::Tray);
+        assert_eq!(parse("tray = false").unwrap().on_close(), OnClose::Ask);
+        assert_eq!(parse("").unwrap().on_close(), OnClose::Ask);
+        // Once on_close is written, it wins and tray is not written back.
+        let cfg = parse("tray = true\non_close = \"exit\"").unwrap();
+        assert_eq!(cfg.on_close(), OnClose::Exit);
+        assert!(!toml::to_string(&cfg).unwrap().contains("tray"));
+        assert_eq!(OnClose::parse("nonsense"), OnClose::Ask);
+    }
 
     #[test]
     fn settings_round_trip_through_toml() {

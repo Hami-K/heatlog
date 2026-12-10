@@ -5,6 +5,7 @@
 
 mod alert;
 mod chart;
+mod close;
 mod compare;
 mod hold;
 mod kit;
@@ -262,7 +263,7 @@ pub struct SettingsDraft {
     pub pawnio_if_heatlog_unmaintained: bool,
     pub record_fps: bool,
     pub heat_alerts: bool,
-    pub tray: bool,
+    pub on_close: heatlog::config::OnClose,
 }
 
 impl SettingsDraft {
@@ -280,7 +281,7 @@ impl SettingsDraft {
             pawnio_if_heatlog_unmaintained: cfg.pawnio_if_heatlog_unmaintained,
             record_fps: cfg.record_fps,
             heat_alerts: cfg.heat_alerts,
-            tray: cfg.tray,
+            on_close: cfg.on_close(),
         }
     }
 }
@@ -337,6 +338,10 @@ pub struct App {
     pub autostart: bool,
     /// Whether the notification-area icon is up.
     tray_icon: bool,
+    /// What the window's X does, as saved (not as being edited).
+    on_close: heatlog::config::OnClose,
+    /// The "Close heatlog?" dialog, while it is open.
+    close_ask: Option<close::Ask>,
     /// Started by Windows at sign-in: not shown until first opened.
     offscreen: bool,
     /// False until a window that started in the tray is opened.
@@ -414,6 +419,8 @@ impl App {
             always_admin: heatlog::elevate::always_elevated(),
             autostart: heatlog::autostart::enabled(),
             tray_icon: false,
+            on_close: cfg.on_close(),
+            close_ask: None,
             offscreen: in_tray,
             moved_on_screen: !in_tray,
             ctx: cc.egui_ctx.clone(),
@@ -530,7 +537,8 @@ impl App {
     /// The icon is there while tray mode is on, and while the window is
     /// hidden in the tray whatever the setting.
     pub fn sync_tray_icon(&mut self) {
-        let wanted = self.settings.tray || tray::HIDDEN.load(std::sync::atomic::Ordering::SeqCst);
+        let wanted = self.on_close == heatlog::config::OnClose::Tray
+            || tray::HIDDEN.load(std::sync::atomic::Ordering::SeqCst);
         match (wanted, self.tray_icon, self.hwnd) {
             (true, false, _) => self.show_tray_icon(),
             (false, true, Some(hwnd)) => {
@@ -541,8 +549,9 @@ impl App {
         }
     }
 
-    /// Closing or minimising sends heatlog to the tray, when that is on.
-    /// Returns true when the window has just been hidden.
+    /// The window's X: to the tray, exit, or ask (see [`close`]).
+    /// Minimising goes to the tray too when that is the choice. Returns
+    /// true when the window has just been hidden.
     fn send_to_tray(&mut self, ctx: &egui::Context) -> bool {
         use std::sync::atomic::Ordering;
         let Some(hwnd) = self.hwnd else {
@@ -564,20 +573,68 @@ impl App {
             self.moved_on_screen = true;
             open_main_window(ctx);
         }
-        if !self.settings.tray || tray::QUITTING.load(Ordering::SeqCst) {
+        if tray::QUITTING.load(Ordering::SeqCst) {
             return false;
         }
+        use heatlog::config::OnClose;
         let (close, minimised) =
             ctx.input(|i| (i.viewport().close_requested(), i.viewport().minimized));
+        let to_tray = match (close, self.on_close) {
+            (true, OnClose::Exit) if self.recording.is_none() => return false,
+            (true, OnClose::Tray) => true,
+            (true, _) => {
+                self.close_ask = Some(close::Ask::new(self.on_close == OnClose::Exit));
+                false
+            }
+            (false, _) => self.on_close == OnClose::Tray && minimised == Some(true),
+        };
         if close {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }
-        if close || minimised == Some(true) {
-            self.show_tray_icon();
-            tray::hide(hwnd);
-            return true;
+        if to_tray {
+            self.hide_to_tray(hwnd);
         }
-        false
+        to_tray
+    }
+
+    fn hide_to_tray(&mut self, hwnd: isize) {
+        self.show_tray_icon();
+        tray::hide(hwnd);
+    }
+
+    /// Closes for real, past the X's own handling.
+    fn exit(&self, ctx: &egui::Context) {
+        tray::QUITTING.store(true, std::sync::atomic::Ordering::SeqCst);
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+
+    /// The close dialog's answer.
+    fn close_chosen(
+        &mut self,
+        ctx: &egui::Context,
+        choice: heatlog::config::OnClose,
+        remember: bool,
+    ) {
+        self.close_ask = None;
+        if remember {
+            // Only this one setting: other unsaved edits stay unsaved.
+            let mut cfg = heatlog::config::load_or_create().unwrap_or_default();
+            cfg.on_close = choice.as_str().to_string();
+            match heatlog::config::save(&cfg) {
+                Ok(()) => {
+                    self.on_close = choice;
+                    self.settings.on_close = choice;
+                    if let Some((_, saved)) = &mut self.settings_saved {
+                        saved.on_close = choice;
+                    }
+                }
+                Err(e) => self.error = Some(format!("could not save the setting: {e:#}")),
+            }
+        }
+        match (choice, self.hwnd) {
+            (heatlog::config::OnClose::Tray, Some(hwnd)) => self.hide_to_tray(hwnd),
+            _ => self.exit(ctx),
+        }
     }
 
     pub fn save_settings(&mut self) {
@@ -599,7 +656,8 @@ impl App {
         cfg.pawnio_if_heatlog_unmaintained = self.settings.pawnio_if_heatlog_unmaintained;
         cfg.record_fps = self.settings.record_fps;
         cfg.heat_alerts = self.settings.heat_alerts;
-        cfg.tray = self.settings.tray;
+        cfg.on_close = self.settings.on_close.as_str().to_string();
+        self.on_close = self.settings.on_close;
         match heatlog::config::save(&cfg) {
             Ok(()) => {
                 self.settings_saved =
@@ -1150,6 +1208,14 @@ impl App {
 
     /// The update and "what's new" dialogs, drawn over the app.
     fn dialogs(&mut self, ctx: &egui::Context) {
+        if let Some(ask) = &mut self.close_ask {
+            match close::dialog(ctx, ask, self.recording.is_some()) {
+                close::Choice::Nothing => {}
+                close::Choice::Cancel => self.close_ask = None,
+                close::Choice::Pick(choice, remember) => self.close_chosen(ctx, choice, remember),
+            }
+            return; // one dialog at a time
+        }
         if let Some(install) = &mut self.install {
             match updater::dialog(ctx, install) {
                 updater::Action::Nothing => {}

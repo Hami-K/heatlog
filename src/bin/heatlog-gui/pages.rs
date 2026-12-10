@@ -979,10 +979,28 @@ pub fn settings(ui: &mut egui::Ui, app: &mut App) -> Option<Nav> {
 
         card(ui, |ui| {
             ui.label(RichText::new("Notification area").font(font::semibold(16.0)));
-            ui.checkbox(
-                &mut app.settings.tray,
-                "Keep heatlog running in the notification area when I close or minimise it",
+            ui.label("When I close heatlog");
+            use heatlog::config::OnClose;
+            if let Some(picked) = kit::segmented(
+                ui,
+                &[
+                    (OnClose::Ask, "Ask"),
+                    (OnClose::Tray, "Minimise to tray"),
+                    (OnClose::Exit, "Exit"),
+                ],
+                app.settings.on_close,
+                ui.available_width().min(420.0),
+            ) {
+                app.settings.on_close = picked;
+            }
+            ui.label(
+                RichText::new(
+                    "Minimise to tray keeps heatlog running next to the clock; minimising the window goes there too.",
+                )
+                .weak()
+                .small(),
             );
+            ui.add_space(4.0);
             let mut autostart = app.autostart;
             if ui
                 .checkbox(

@@ -87,13 +87,15 @@ While recording, heatlog sends a Windows notification if the CPU or GPU
 stays at its heat limit for 10 seconds (at most one every 10 minutes; off
 in Settings under **Heat alerts**).
 
-heatlog can also live in the notification area next to the clock: turn on
-**Keep heatlog running in the notification area** in Settings and closing or
-minimising the window keeps it running there, with Open, Start/Stop
-recording and Quit on its icon. Auto-record keeps watching for your games
-meanwhile. **Start heatlog with Windows** starts it there when you sign in,
-with no window; if heatlog always starts as administrator, Windows asks for
-permission then. Both are off unless you turn them on. Starting heatlog
+Closing the window asks whether to exit or minimise to the notification
+area next to the clock, where heatlog keeps running with Open, Start/Stop
+recording and Quit on its icon, and auto-record keeps watching for your
+games. Tick **Remember my choice** to stop being asked; **When I close
+heatlog** in Settings changes it back. Exiting while recording says first
+that the recording will stop and be saved. **Start heatlog with Windows**
+starts it in the notification area when you sign in, with no window; if
+heatlog always starts as administrator, Windows asks for permission then.
+It is off unless you turn it on. Starting heatlog
 again while it runs brings up the copy that is already running.
 
 CPU temperature and FPS need heatlog to run as administrator; Settings can

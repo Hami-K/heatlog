@@ -498,7 +498,7 @@ pub fn whats_new_dialog(ctx: &egui::Context, whats_new: &WhatsNew) -> bool {
 
 /// Darkens the app behind a dialog, so it reads as one thing to deal with.
 /// Painted above the panels but below windows, which egui draws last.
-fn dim(ctx: &egui::Context, id: &str) {
+pub fn dim(ctx: &egui::Context, id: &str) {
     ctx.layer_painter(egui::LayerId::new(
         egui::Order::PanelResizeLine,
         egui::Id::new(id),
