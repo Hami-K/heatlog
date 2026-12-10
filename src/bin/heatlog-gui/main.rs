@@ -55,7 +55,11 @@ fn main() -> Result<(), eframe::Error> {
     shots::from_args();
     // Started by Windows at sign-in: straight to the tray, no window.
     let in_tray = std::env::args().any(|a| a == heatlog::autostart::TRAY_ARG);
-    if !single::claim() {
+    let claimed = match std::env::args().any(|a| a == single::HANDOVER_ARG) {
+        true => single::claim_after_handover(),
+        false => single::claim(),
+    };
+    if !claimed {
         // Already running, perhaps hidden in the tray: show that one.
         // From sign-in, it is already where it should be.
         if !in_tray {
@@ -66,16 +70,14 @@ fn main() -> Result<(), eframe::Error> {
     heatlog::elevate::migrate_compat_flag();
     // Asked for in Settings. Said no to, heatlog simply starts as it is.
     if heatlog::elevate::always_elevated() && !heatlog::elevate::is_elevated() {
-        // The elevated heatlog needs the slot this one holds.
-        single::release();
+        // This one keeps the slot until it exits; the elevated one waits.
         let params = match in_tray {
-            true => heatlog::autostart::TRAY_ARG,
-            false => "",
+            true => format!("{} {}", single::HANDOVER_ARG, heatlog::autostart::TRAY_ARG),
+            false => single::HANDOVER_ARG.to_string(),
         };
-        if heatlog::elevate::restart_as_admin(params).unwrap_or(false) {
+        if heatlog::elevate::restart_as_admin(&params).unwrap_or(false) {
             return Ok(());
         }
-        single::claim();
     }
     // Left behind by an in-app update: Windows cannot delete a running
     // program, so the previous version is removed on the next start.
@@ -489,18 +491,11 @@ impl App {
         if self.recording.is_some() {
             return;
         }
-        // The new heatlog needs the slot this one holds.
-        single::release();
-        match heatlog::elevate::restart_as_admin("") {
+        // This one keeps the slot until it closes; the new one waits.
+        match heatlog::elevate::restart_as_admin(single::HANDOVER_ARG) {
             Ok(true) => self.pending_close = true,
-            Ok(false) => {
-                single::claim();
-                self.set_status("heatlog carries on without administrator rights.");
-            }
-            Err(e) => {
-                single::claim();
-                self.error = Some(format!("{e:#}"));
-            }
+            Ok(false) => self.set_status("heatlog carries on without administrator rights."),
+            Err(e) => self.error = Some(format!("{e:#}")),
         }
     }
 
@@ -635,9 +630,10 @@ impl App {
     /// same path, so a pinned shortcut still points at it.
     fn restart(&self, ctx: &egui::Context) {
         if let Ok(exe) = std::env::current_exe() {
-            // The new heatlog needs the slot this one holds.
-            single::release();
-            let _ = std::process::Command::new(exe).spawn();
+            // This one keeps the slot until it closes; the new one waits.
+            let _ = std::process::Command::new(exe)
+                .arg(single::HANDOVER_ARG)
+                .spawn();
         }
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
