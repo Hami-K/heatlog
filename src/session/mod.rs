@@ -125,8 +125,23 @@ pub fn read(path: &Path) -> Result<Session> {
             }
         }
     }
+    // Anything else is not a recording heatlog made, and arithmetic on it
+    // (durations, offsets) could overflow.
+    anyhow::ensure!(
+        (1..=3600).contains(&meta.interval_secs),
+        "{} has an impossible sampling interval",
+        path.display()
+    );
+    anyhow::ensure!(
+        samples.iter().all(|s| PLAUSIBLE_MS.contains(&s.t_ms)),
+        "{} has impossible timestamps",
+        path.display()
+    );
     Ok(Session { meta, samples })
 }
+
+/// 1970 to the year 3000, in milliseconds since the Unix epoch.
+const PLAUSIBLE_MS: std::ops::RangeInclusive<i64> = 0..=32_503_680_000_000;
 
 pub struct SessionPeek {
     pub meta: SessionMeta,
@@ -162,7 +177,7 @@ pub fn peek(path: &Path) -> Result<SessionPeek> {
     let (sample_count, duration_secs) = match (first_t, last) {
         (Some(first), Some((last_idx, last_t))) => (
             last_idx + 1,
-            (last_t - first).max(0) as u64 / 1000 + meta.interval_secs,
+            (last_t.saturating_sub(first).max(0) as u64 / 1000).saturating_add(meta.interval_secs),
         ),
         _ => (0, 0),
     };

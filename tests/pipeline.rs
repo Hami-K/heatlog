@@ -160,3 +160,54 @@ fn a_hostile_session_cannot_put_markup_in_the_exported_report() {
     assert!(!page.contains("<img"), "{page}");
     assert!(page.contains("&lt;img src=x onerror=alert(1)&gt;"));
 }
+
+/// Nonsense a hand-edited or hostile session file could hold must give a
+/// report or an error, never crash heatlog.
+#[test]
+fn a_nonsense_session_never_crashes_the_reports() {
+    let path = fixture("siege-hot-1");
+    let mutations: [fn(&mut session::Session); 7] = [
+        |s| s.samples.clear(),
+        |s| s.samples.truncate(1),
+        |s| s.meta.interval_secs = 0,
+        |s| s.meta.interval_secs = u64::MAX,
+        |s| s.samples.reverse(),
+        |s| {
+            for (i, sample) in s.samples.iter_mut().enumerate() {
+                sample.t_ms = if i % 2 == 0 { i64::MIN } else { i64::MAX };
+            }
+        },
+        |s| {
+            for sample in &mut s.samples {
+                sample.cpu_temp_c = Some(f32::NAN);
+                sample.t_ms = 0;
+            }
+        },
+    ];
+    for (i, mutate) in mutations.iter().enumerate() {
+        let mut s = session::read(&path).unwrap();
+        mutate(&mut s);
+        // Through a file, as a hostile session would arrive.
+        let file =
+            std::env::temp_dir().join(format!("heatlog-nonsense-{}-{i}.jsonl", std::process::id()));
+        let mut text = serde_json::to_string(&s.meta).unwrap();
+        for sample in &s.samples {
+            text.push('\n');
+            text.push_str(&serde_json::to_string(sample).unwrap());
+        }
+        std::fs::write(&file, text).unwrap();
+        let read = session::read(&file);
+        std::fs::remove_file(&file).unwrap();
+        let Ok(s) = read else { continue };
+        let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            if let Ok(summary) = report::analyze(&s) {
+                let _ = report::text(&summary);
+                let _ = html::render(&s, &summary, None);
+                let found = slowdowns::find(&s, &summary);
+                let _ = causes::causes(&s, &summary);
+                let _ = patterns::visit_of(&s, &summary, &found);
+            }
+        }));
+        assert!(run.is_ok(), "mutation {i} crashed the report");
+    }
+}
