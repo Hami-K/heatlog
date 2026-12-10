@@ -279,12 +279,14 @@ pub fn refresh(cfg: &Config) -> Status {
 }
 
 /// Starts a refresh in the background. heatlog carries on with whatever
-/// the cache already said.
-pub fn refresh_in_background(cfg: &Config) {
+/// the cache already said; the new verdict arrives on the channel.
+pub fn refresh_in_background(cfg: &Config) -> std::sync::mpsc::Receiver<Status> {
     let cfg = cfg.clone();
+    let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        refresh(&cfg);
+        let _ = tx.send(refresh(&cfg));
     });
+    rx
 }
 
 fn get(url: &str) -> Result<String> {

@@ -1,3 +1,4 @@
+pub mod capabilities;
 pub mod config;
 pub mod driver_safety;
 pub mod elevate;

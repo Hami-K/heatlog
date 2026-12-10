@@ -10,11 +10,12 @@ use anyhow::Result;
 use chrono::{Local, Utc};
 use sysinfo::{Pid, ProcessesToUpdate, System};
 
+use crate::capabilities::Capabilities;
 use crate::config::Config;
 use crate::sensors::cpu::CpuSensor;
 use crate::sensors::cpu_temp::{self, CpuTempSource, Throttle};
 use crate::sensors::gpu::{self, GpuInfo, GpuSource};
-use crate::sensors::presentmon::{self, FpsState, FpsWatch};
+use crate::sensors::presentmon::{FpsState, FpsWatch};
 use crate::sensors::processes::ProcessWatch;
 use crate::session::{Sample, SessionMeta, SessionWriter};
 
@@ -41,15 +42,16 @@ pub struct Sensors {
     /// The configured games: the only programs, besides a fullscreen one in
     /// front, whose frames count as FPS.
     games: Vec<String>,
+    caps: Capabilities,
 }
 
 impl Sensors {
     /// The first init on a machine can take a few seconds (WMI/COM
     /// startup, temperature source probing).
-    pub fn init(cfg: &Config) -> Self {
+    pub fn init(cfg: &Config, caps: &Capabilities) -> Self {
         let gpus = gpu::detect();
         let mut cpu = CpuSensor::new();
-        let mut temp_source = cpu_temp::detect(cfg);
+        let mut temp_source = cpu_temp::detect(cfg, caps);
         let fan_source = fan_source_for(&cfg.lhm_url, &mut temp_source);
         let first_read = cpu.read();
         let mut sensors = Self {
@@ -63,6 +65,7 @@ impl Sensors {
             fps: None,
             record_fps: cfg.record_fps,
             games: cfg.games.clone(),
+            caps: caps.clone(),
         };
         sensors.start_fps();
         sensors
@@ -71,13 +74,16 @@ impl Sensors {
     /// Starts PresentMon when it can run and is not running yet. Never
     /// asks for elevation: without it this simply does nothing.
     pub fn start_fps(&mut self) {
-        if self.fps.is_none()
-            && self.record_fps
-            && crate::elevate::is_elevated()
-            && presentmon::is_downloaded()
-        {
+        if self.fps.is_none() && self.record_fps && self.caps.presentmon_usable() {
             self.fps = FpsWatch::start().ok();
         }
+    }
+
+    /// What this run can use changed: the safety check finished, or
+    /// PresentMon arrived.
+    pub fn set_capabilities(&mut self, caps: &Capabilities) {
+        self.caps = caps.clone();
+        self.start_fps();
     }
 
     /// Switches frame reading on or off, as Settings asks.
@@ -96,11 +102,11 @@ impl Sensors {
 
     /// Whether frames per second are being read, and if not, why not.
     pub fn fps_state(&self) -> FpsState {
-        match (self.record_fps, crate::elevate::is_elevated()) {
+        match (self.record_fps, self.caps.elevated) {
             (false, _) => FpsState::Off,
             (true, false) => FpsState::NeedsAdmin,
             _ if self.fps.is_some() => FpsState::Running,
-            _ if !presentmon::is_downloaded() => FpsState::NotDownloaded,
+            _ if !self.caps.presentmon_downloaded => FpsState::NotDownloaded,
             _ => FpsState::Stopped,
         }
     }
@@ -141,7 +147,7 @@ impl Sensors {
     /// Looks for a temperature source again, after the user has started or
     /// configured one.
     pub fn reprobe_temp(&mut self, cfg: &Config) {
-        self.temp_source = cpu_temp::detect(cfg);
+        self.temp_source = cpu_temp::detect(cfg, &self.caps);
         self.fan_source = fan_source_for(&cfg.lhm_url, &mut self.temp_source);
     }
 
@@ -247,7 +253,7 @@ impl Recorder {
         interval_secs: u64,
         game: Option<(Pid, String)>,
     ) -> Result<Self> {
-        let sensors = Sensors::init(cfg);
+        let sensors = Sensors::init(cfg, &Capabilities::detect(cfg));
         let meta = sensors.session_meta(interval_secs, game.as_ref().map(|(_, n)| n.clone()));
         let writer = SessionWriter::create(sessions_dir, &meta)?;
         Ok(Self {
@@ -284,12 +290,7 @@ impl Recorder {
 
         let game_exited = match &self.game {
             Some((pid, name)) => {
-                self.process_watch
-                    .refresh_processes(ProcessesToUpdate::All, true);
-                self.process_watch
-                    .process(*pid)
-                    .is_none()
-                    .then(|| name.clone())
+                (!still_running(&mut self.process_watch, *pid)).then(|| name.clone())
             }
             None => None,
         };
@@ -302,8 +303,23 @@ impl Recorder {
 
 /// One pass over the process list: the first process whose name matches one
 /// of `games`, case-insensitively.
+/// Whether one process is still alive, asking Windows about it alone.
+pub fn still_running(sys: &mut System, pid: Pid) -> bool {
+    sys.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&[pid]),
+        true,
+        sysinfo::ProcessRefreshKind::nothing(),
+    );
+    sys.process(pid).is_some()
+}
+
 pub fn scan_for_game(sys: &mut System, games: &[String]) -> Option<(Pid, String)> {
-    sys.refresh_processes(ProcessesToUpdate::All, true);
+    // Names only: CPU and memory for every process cost a few % of a core.
+    sys.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        sysinfo::ProcessRefreshKind::nothing(),
+    );
     sys.processes().values().find_map(|process| {
         let name = process.name().to_string_lossy();
         games
@@ -329,6 +345,19 @@ pub fn wait_for_game(games: &[String], stop: &AtomicBool) -> Option<(Pid, String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_game_that_exits_is_noticed() {
+        let mut child = std::process::Command::new("cmd")
+            .args(["/c", "ping -n 3 127.0.0.1 >nul"])
+            .spawn()
+            .unwrap();
+        let pid = Pid::from_u32(child.id());
+        let mut sys = System::new();
+        assert!(still_running(&mut sys, pid));
+        child.wait().unwrap();
+        assert!(!still_running(&mut sys, pid));
+    }
 
     /// Smoke test: start, one sample, read the file back. Runs on any
     /// Windows machine or CI runner — no GPU needed (the GPU path degrades

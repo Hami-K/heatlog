@@ -262,7 +262,11 @@ fn snapshot() -> Result<()> {
     // rather than in the background: snapshot is what someone runs to
     // find out where they stand.
     let safety = heatlog::driver_safety::refresh(&cfg);
-    match sensors::cpu_temp::detect(&cfg) {
+    let caps = heatlog::capabilities::Capabilities {
+        pawnio: safety.clone(),
+        ..heatlog::capabilities::Capabilities::detect(&cfg)
+    };
+    match sensors::cpu_temp::detect(&cfg, &caps) {
         Some(mut source) => match source.read() {
             Ok(reading) => {
                 match reading.cpu_temp_c {

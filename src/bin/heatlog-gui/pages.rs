@@ -1071,7 +1071,10 @@ pub fn settings(ui: &mut egui::Ui, app: &mut App) -> Option<Nav> {
 
         card(ui, |ui| {
             ui.label(RichText::new("Administrator rights").font(font::semibold(16.0)));
-            let elevated = heatlog::elevate::is_elevated();
+            let elevated = app
+                .info
+                .as_ref()
+                .map_or_else(heatlog::elevate::is_elevated, |i| i.caps.elevated);
             ui.label(
                 RichText::new(match elevated {
                     true => "heatlog is running as administrator, so it can read the CPU's own temperature through PawnIO.",

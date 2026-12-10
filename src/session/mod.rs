@@ -223,6 +223,12 @@ pub fn delete(path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Throws away a recording too short to keep. Removed outright, not to the
+/// Recycle Bin: heatlog made it seconds ago and never showed it to anyone.
+pub fn discard(path: &Path) {
+    let _ = fs::remove_file(path);
+}
+
 /// Deletes sessions last written more than `days` days ago; 0 means never.
 /// Returns how many were removed.
 pub fn delete_older_than(dir: &Path, days: u64) -> Result<usize> {

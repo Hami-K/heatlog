@@ -541,6 +541,12 @@ impl App {
                     self.info = Some(*info);
                 }
                 worker::Event::Tick(sample) => {
+                    if self.latest.is_none() {
+                        // For measuring start-up: the first reading is on screen.
+                        if let Some(path) = std::env::var_os("HEATLOG_READY_FILE") {
+                            let _ = std::fs::write(path, "");
+                        }
+                    }
                     push(&mut self.hist.cpu_pct, f64::from(sample.cpu.usage_pct));
                     push(
                         &mut self.hist.cpu_ghz,
@@ -705,8 +711,7 @@ impl eframe::App for App {
                             // last safety verdict is about the wrong
                             // version. Check the new one straight away
                             // rather than at the next start-up.
-                            let cfg = heatlog::config::load_or_create().unwrap_or_default();
-                            heatlog::driver_safety::refresh_in_background(&cfg);
+                            self.send(worker::Cmd::CheckDriver);
                         }
                         self.send(worker::Cmd::Reprobe);
                     }

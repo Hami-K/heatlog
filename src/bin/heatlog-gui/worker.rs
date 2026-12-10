@@ -7,8 +7,9 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
-use sysinfo::{Pid, ProcessesToUpdate, System};
+use sysinfo::{Pid, System};
 
+use heatlog::capabilities::Capabilities;
 use heatlog::config::{self, Config};
 use heatlog::recorder::{self, Sensors};
 use heatlog::sensors::cpu_temp::{self, Availability, Throttle};
@@ -22,6 +23,8 @@ pub enum Cmd {
     SetAuto(bool),
     /// Re-run temperature-source detection (the setup page's Check again).
     Reprobe,
+    /// A different PawnIO is installed: check it is safe again.
+    CheckDriver,
     Settings {
         games: Vec<String>,
         interval_secs: u64,
@@ -48,6 +51,8 @@ pub struct Info {
     pub fps: FpsState,
     /// Set when PresentMon could not be downloaded.
     pub fps_error: Option<String>,
+    /// What this run can use: elevation, PawnIO, PresentMon.
+    pub caps: Capabilities,
 }
 
 pub enum Event {
@@ -117,38 +122,41 @@ fn run(ctx: egui::Context, cmds: Receiver<Cmd>, events: Sender<Event>) {
     // list for the installed PawnIO driver. On the network, so never on
     // the way to the first sample: whatever the last check decided is
     // what this run starts with.
-    heatlog::driver_safety::refresh_in_background(&cfg);
-    let mut sensors = Sensors::init(&cfg);
-    let info = |sensors: &Sensors, cfg: &Config, fps_error: &Option<String>| {
-        Event::Ready(Box::new(Info {
-            cpu_name: sensors.cpu_name().to_string(),
-            gpu: sensors.gpu_info().cloned(),
-            gpu2: sensors.gpu2_info().cloned(),
-            ram_total_mib: sensors.ram_total_mib(),
-            cpu_temp_source: sensors.cpu_temp_source(),
-            cpu_throttle: sensors.cpu_throttle(),
-            fan_source: sensors.fan_source(),
-            games: cfg.games.clone(),
-            interval_secs: cfg.interval_secs.max(1),
-            avail: cpu_temp::availability(cfg),
-            fps: sensors.fps_state(),
-            fps_error: fps_error.clone(),
-        }))
-    };
+    let mut safety = heatlog::driver_safety::refresh_in_background(&cfg);
+    let mut caps = Capabilities::detect(&cfg);
+    let mut sensors = Sensors::init(&cfg, &caps);
+    let info =
+        |sensors: &Sensors, cfg: &Config, caps: &Capabilities, fps_error: &Option<String>| {
+            Event::Ready(Box::new(Info {
+                cpu_name: sensors.cpu_name().to_string(),
+                gpu: sensors.gpu_info().cloned(),
+                gpu2: sensors.gpu2_info().cloned(),
+                ram_total_mib: sensors.ram_total_mib(),
+                cpu_temp_source: sensors.cpu_temp_source(),
+                cpu_throttle: sensors.cpu_throttle(),
+                fan_source: sensors.fan_source(),
+                games: cfg.games.clone(),
+                interval_secs: cfg.interval_secs.max(1),
+                avail: cpu_temp::availability(cfg, caps),
+                fps: sensors.fps_state(),
+                fps_error: fps_error.clone(),
+                caps: caps.clone(),
+            }))
+        };
     // PresentMon is fetched off this thread, and only when it could run:
     // a download that cannot be used would be wasted.
     let (fps_tx, fps_rx) = mpsc::channel();
-    let fetch_presentmon = |cfg: &Config| {
-        if cfg.record_fps && heatlog::elevate::is_elevated() && !presentmon::is_downloaded() {
+    let fetch_presentmon = |cfg: &Config, caps: &Capabilities| {
+        if cfg.record_fps && caps.elevated && !caps.presentmon_downloaded {
             let tx = fps_tx.clone();
             std::thread::spawn(move || {
                 let _ = tx.send(presentmon::ensure().map_err(|e| format!("{e:#}")));
             });
         }
     };
-    fetch_presentmon(&cfg);
+    fetch_presentmon(&cfg, &caps);
     let mut fps_error: Option<String> = None;
-    send(info(&sensors, &cfg, &fps_error));
+    send(info(&sensors, &cfg, &caps, &fps_error));
 
     let mut auto = false;
     let mut sys = System::new();
@@ -189,16 +197,22 @@ fn run(ctx: egui::Context, cmds: Receiver<Cmd>, events: Sender<Event>) {
                     if let Ok(fresh) = heatlog::config::load_or_create() {
                         cfg = fresh;
                     }
+                    // The safety check may have been switched on or off.
+                    caps = Capabilities::detect(&cfg);
+                    sensors.set_capabilities(&caps);
                     sensors.reprobe_temp(&cfg);
                     sensors.set_record_fps(cfg.record_fps);
                     sensors.set_games(&cfg.games);
-                    fetch_presentmon(&cfg);
+                    fetch_presentmon(&cfg, &caps);
                     temp_worked = false;
                     if hinted {
                         hinted = false;
                         send(Event::HintResolved);
                     }
-                    send(info(&sensors, &cfg, &fps_error));
+                    send(info(&sensors, &cfg, &caps, &fps_error));
+                }
+                Ok(Cmd::CheckDriver) => {
+                    safety = heatlog::driver_safety::refresh_in_background(&cfg);
                 }
                 Ok(Cmd::Settings {
                     games,
@@ -207,7 +221,7 @@ fn run(ctx: egui::Context, cmds: Receiver<Cmd>, events: Sender<Event>) {
                     cfg.games = games;
                     cfg.interval_secs = interval_secs;
                     sensors.set_games(&cfg.games);
-                    send(info(&sensors, &cfg, &fps_error));
+                    send(info(&sensors, &cfg, &caps, &fps_error));
                 }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => return, // UI closed
@@ -219,36 +233,10 @@ fn run(ctx: egui::Context, cmds: Receiver<Cmd>, events: Sender<Event>) {
         // source turns up. The same applies to the driver-safety check
         // that runs in the background at start-up: when it clears PawnIO,
         // heatlog moves to the better source on its own.
-        let pinned = cfg.temp_source.trim().to_ascii_lowercase();
-        let could_do_better = sensors.cpu_temp_source().is_none()
-            || (sensors.cpu_temp_source() != Some("PawnIO")
-                && matches!(pinned.as_str(), "" | "auto" | "pawnio")
-                && heatlog::driver_safety::status(&cfg).usable);
-        // PresentMon arriving, or stopping: start it (again) when it can
-        // run, and tell the window either way.
-        if let Ok(result) = fps_rx.try_recv() {
-            fps_error = result.err();
-            sensors.start_fps();
-            send(info(&sensors, &cfg, &fps_error));
-        } else if sensors.fps_state() == FpsState::Stopped && tick.is_multiple_of(15) {
-            sensors.start_fps();
-            send(info(&sensors, &cfg, &fps_error));
+        if let Ok(status) = safety.try_recv() {
+            caps.pawnio = status;
+            sensors.set_capabilities(&caps);
         }
-
-        if could_do_better && tick.is_multiple_of(15) {
-            sensors.reprobe_temp(&cfg);
-            if sensors.cpu_temp_source().is_some() {
-                send(info(&sensors, &cfg, &fps_error));
-            }
-        } else if tick.is_multiple_of(15) {
-            // A limit changed in a tool like Legion Toolkit, mid-run.
-            let now = sensors.cpu_throttle();
-            if now != throttle {
-                throttle = now;
-                send(info(&sensors, &cfg, &fps_error));
-            }
-        }
-
         let sample = sensors.read_sample();
         match sample.cpu_temp_c {
             Some(_) => {
@@ -286,10 +274,10 @@ fn run(ctx: egui::Context, cmds: Receiver<Cmd>, events: Sender<Event>) {
                 }
             }
             if let Some(rec) = &recording {
-                let game_gone = rec.game.as_ref().is_some_and(|(pid, _)| {
-                    sys.refresh_processes(ProcessesToUpdate::All, true);
-                    sys.process(*pid).is_none()
-                });
+                let game_gone = rec
+                    .game
+                    .as_ref()
+                    .is_some_and(|(pid, _)| !heatlog::recorder::still_running(&mut sys, *pid));
                 if game_gone {
                     stop_recording(&mut recording, &send);
                 }
@@ -307,6 +295,39 @@ fn run(ctx: egui::Context, cmds: Receiver<Cmd>, events: Sender<Event>) {
             }
         }
         send(Event::Tick(Box::new(sample)));
+
+        // After the sample is out, so a slow look for a source is absorbed
+        // by the wait for the next tick instead of delaying a reading.
+        let pinned = cfg.temp_source.trim().to_ascii_lowercase();
+        let could_do_better = sensors.cpu_temp_source().is_none()
+            || (sensors.cpu_temp_source() != Some("PawnIO")
+                && matches!(pinned.as_str(), "" | "auto" | "pawnio")
+                && caps.pawnio_usable());
+        // PresentMon arriving, or stopping: start it (again) when it can
+        // run, and tell the window either way.
+        if let Ok(result) = fps_rx.try_recv() {
+            caps.presentmon_downloaded |= result.is_ok();
+            fps_error = result.err();
+            sensors.set_capabilities(&caps);
+            send(info(&sensors, &cfg, &caps, &fps_error));
+        } else if sensors.fps_state() == FpsState::Stopped && tick.is_multiple_of(15) {
+            sensors.start_fps();
+            send(info(&sensors, &cfg, &caps, &fps_error));
+        }
+
+        if could_do_better && tick.is_multiple_of(15) {
+            sensors.reprobe_temp(&cfg);
+            if sensors.cpu_temp_source().is_some() {
+                send(info(&sensors, &cfg, &caps, &fps_error));
+            }
+        } else if tick.is_multiple_of(15) {
+            // A limit changed in a tool like Legion Toolkit, mid-run.
+            let now = sensors.cpu_throttle();
+            if now != throttle {
+                throttle = now;
+                send(info(&sensors, &cfg, &caps, &fps_error));
+            }
+        }
     }
 }
 
@@ -347,9 +368,7 @@ fn stop_recording(recording: &mut Option<Recording>, send: &impl Fn(Event)) {
     // Dropping the writer first closes the file, so it can be deleted.
     drop(rec);
     if too_short(samples, elapsed) {
-        // Removed outright, not to the recycle bin: heatlog made this
-        // file seconds ago and never showed it to anyone.
-        let _ = std::fs::remove_file(&path);
+        heatlog::session::discard(&path);
         send(Event::RecordingDiscarded);
         return;
     }

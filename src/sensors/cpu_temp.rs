@@ -11,8 +11,8 @@ use sysinfo::{ProcessesToUpdate, System};
 
 use super::hwinfo::HwInfoShm;
 use super::pawnio::{self, OpenError};
+use crate::capabilities::Capabilities;
 use crate::config::Config;
-use crate::driver_safety;
 
 /// One fan, as the monitoring app names it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -81,11 +81,11 @@ impl Throttle {
 /// driver; otherwise this falls through to LibreHardwareMonitor and then
 /// HWiNFO, exactly as before. A source named in the config is the only
 /// one tried.
-pub fn detect(cfg: &Config) -> Option<Box<dyn CpuTempSource>> {
+pub fn detect(cfg: &Config, caps: &Capabilities) -> Option<Box<dyn CpuTempSource>> {
     let pinned = cfg.temp_source.trim().to_ascii_lowercase();
     let wanted = |name: &str| pinned == "auto" || pinned.is_empty() || pinned == name;
 
-    if wanted("pawnio") && driver_safety::status(cfg).usable {
+    if wanted("pawnio") && caps.pawnio_usable() {
         if let Ok(source) = pawnio::detect() {
             return Some(Box::new(source));
         }
@@ -161,7 +161,7 @@ pub enum PawnIo {
 
 /// Where PawnIO stands right now: whether it is installed, whether this
 /// heatlog can open it, and whether the safety check cleared it.
-pub fn pawnio_state(cfg: &Config) -> PawnIo {
+pub fn pawnio_state(caps: &Capabilities) -> PawnIo {
     if pawnio::installed_version().is_none() {
         return PawnIo::NotInstalled;
     }
@@ -172,9 +172,9 @@ pub fn pawnio_state(cfg: &Config) -> PawnIo {
             other => PawnIo::Blocked(other.to_string()),
         };
     }
-    let status = driver_safety::status(cfg);
-    match status.reason {
-        Some(reason) if !status.usable => PawnIo::Blocked(reason),
+    let status = &caps.pawnio;
+    match &status.reason {
+        Some(reason) if !status.usable => PawnIo::Blocked(reason.clone()),
         _ if !status.usable => PawnIo::Blocked(
             "heatlog has not finished checking whether this driver is safe.".to_string(),
         ),
@@ -182,7 +182,7 @@ pub fn pawnio_state(cfg: &Config) -> PawnIo {
     }
 }
 
-pub fn availability(cfg: &Config) -> Availability {
+pub fn availability(cfg: &Config, caps: &Capabilities) -> Availability {
     let lhm_url = &cfg.lhm_url;
     let mut sys = System::new();
     sys.refresh_processes(ProcessesToUpdate::All, true);
@@ -216,8 +216,8 @@ pub fn availability(cfg: &Config) -> Availability {
         lhm_path: find_lhm(&sys),
         hwinfo_path: find_hwinfo(&sys),
         pawnio_version: pawnio::installed_version(),
-        pawnio: pawnio_state(cfg),
-        pawnio_update: driver_safety::status(cfg).update_to,
+        pawnio: pawnio_state(caps),
+        pawnio_update: caps.pawnio.update_to.clone(),
     }
 }
 
@@ -422,7 +422,15 @@ fn http_get(url: &str) -> Result<String> {
         .with_context(|| format!("resolving {host}"))?
         .next()
         .with_context(|| format!("no address for {host}"))?;
-    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(2))
+    // Windows retries a refused connect for about 2s, even on this
+    // machine; a local server that is up accepts in well under a
+    // millisecond, so a closed local port is given up on quickly.
+    let connect = if addr.ip().is_loopback() {
+        Duration::from_millis(250)
+    } else {
+        Duration::from_secs(2)
+    };
+    let mut stream = TcpStream::connect_timeout(&addr, connect)
         .with_context(|| format!("connecting to {host}"))?;
     stream.set_read_timeout(Some(Duration::from_secs(2)))?;
     stream.set_write_timeout(Some(Duration::from_secs(2)))?;
