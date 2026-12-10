@@ -230,48 +230,6 @@ def page(path, title, body, *, section="", desc=""):
     target.write_text(doc, encoding="utf-8", newline="\n")
 
 
-# ---------------------------------------------------------------- trace
-
-
-def trace_svg():
-    """The real recording in site/data/trace.json, drawn as chart paper."""
-    t = json.loads((SITE / "data" / "trace.json").read_text(encoding="utf-8"))
-    s = t["samples"]
-    w, h, left, right, top, bottom = 720, 300, 44, 16, 16, 32
-    t_end, lo, hi = s[-1][0], 50, 90
-    x = lambda v: left + v / t_end * (w - left - right)  # noqa: E731
-    y = lambda v: top + (hi - v) / (hi - lo) * (h - top - bottom)  # noqa: E731
-    grid = "".join(f'<line class="g" x1="{left}" x2="{w - right}" y1="{y(c):.1f}" y2="{y(c):.1f}"/>'
-                   f'<text class="lbl" x="{left - 8}" y="{y(c) + 4:.1f}" text-anchor="end">{c}</text>'
-                   for c in range(lo, hi + 1, 10))
-    grid += "".join(f'<line class="g" y1="{top}" y2="{h - bottom}" x1="{x(s_):.1f}" x2="{x(s_):.1f}"/>'
-                    f'<text class="lbl" y="{h - 10}" x="{x(s_):.1f}" text-anchor="middle">{s_ // 60}:{s_ % 60:02d}</text>'
-                    for s_ in range(0, int(t_end) + 1, 30))
-    # Fine minor grid, the chart-paper look.
-    grid = "".join(f'<line class="gm" x1="{left}" x2="{w - right}" y1="{y(c):.1f}" y2="{y(c):.1f}"/>'
-                   for c in range(lo, hi) if c % 10) + grid
-    line = lambda i: " ".join(f"{x(p[0]):.1f},{y(p[i]):.1f}" for p in s)  # noqa: E731
-    peak = max(s, key=lambda p: p[1])
-    px, py = x(peak[0]), y(peak[1])
-    mins = f"{int(peak[0]) // 60}:{int(peak[0]) % 60:02d}"
-    svg = f"""<svg class="trace" viewBox="0 0 {w} {h}" role="img"
- aria-label="CPU and GPU temperature over {int(t_end)} seconds of {esc(t['game'])}: the CPU rises from {s[0][1]:.0f} to a peak of {peak[1]:.0f} °C at {mins}, the GPU from {s[0][2]:.0f} to {max(p[2] for p in s):.0f} °C">
-{grid}
-<polyline class="gpu" points="{line(2)}"/>
-<polyline class="cpu" points="{line(1)}"/>
-<line class="peak-rule" x1="{px:.1f}" x2="{px:.1f}" y1="{py:.1f}" y2="{h - bottom}"/>
-<circle class="peak" cx="{px:.1f}" cy="{py:.1f}" r="4"/>
-<text class="peak-lbl" x="{px - 10:.1f}" y="{py - 4:.1f}" text-anchor="end">{peak[1]:.0f} °C</text>
-</svg>"""
-    stats = {
-        "cpu_peak": f"{peak[1]:.0f} °C", "peak_at": mins,
-        "cpu_avg": f"{sum(p[1] for p in s) / len(s):.0f} °C",
-        "gpu_peak": f"{max(p[2] for p in s):.0f} °C",
-        "length": f"{int(t_end) // 60}:{int(t_end) % 60:02d}",
-    }
-    return svg, t, stats
-
-
 # ---------------------------------------------------------------- pages
 
 
@@ -434,7 +392,6 @@ def build_docs():
 
 
 def build_home(stable):
-    svg, t, st = trace_svg()
     setup = asset(stable, "heatlog-setup.exe")
     dl_meta = f'{ro("v" + version(stable))} {ro(mb(setup["size"]))} <span>Windows 10 and 11</span>' if setup else ""
     shot = lambda theme: (f'<img class="only-{theme}" src="{BASE}img/overview-{theme}.png" width="1920" height="1200" '  # noqa: E731
@@ -467,19 +424,15 @@ def build_home(stable):
 
 <section class="wrap trace-sec">
   <div class="trace-head">
-    <h2>{st["length"]} of {esc(t["game"])}, second by second</h2>
-    <p>A real recording on an {esc(t["cpu"].replace("13th Gen Intel(R) Core(TM) ", ""))} laptop with an
-    {esc(t["gpu"].replace("NVIDIA GeForce ", ""))}. The CPU ran in the high 70s for most of it and
-    touched {st["cpu_peak"]} once. heatlog found nothing that slowed the game down in this one.</p>
+    <h2>Every slowdown, marked</h2>
+    <p>From heatlog's report on a 44-minute session. Each numbered band is a moment the GPU
+    slowed itself down at its heat limit; the report lists them all, with what the frame rate
+    did meanwhile.</p>
+    <p class="note">A sample session, generated to match a real i7-13700HX and RTX 4060 laptop,
+    so every feature shows at once.</p>
   </div>
-  <div class="trace-card">
-    {svg}
-    <dl class="readouts">
-      <div><dt><span class="key cpu"></span>CPU peak</dt><dd>{ro(st["cpu_peak"])} at {ro(st["peak_at"])}</dd></div>
-      <div><dt><span class="key cpu"></span>CPU average</dt><dd>{ro(st["cpu_avg"])}</dd></div>
-      <div><dt><span class="key gpu"></span>GPU peak</dt><dd>{ro(st["gpu_peak"])}</dd></div>
-    </dl>
-  </div>
+  <figure class="chart-shot"><img src="{BASE}img/report-chart.png" width="1416" height="528" loading="lazy"
+    alt="heatlog's GPU temperature chart for a 44-minute session: it climbs to about 85 °C in five minutes, steps up past the dashed heat limit at 17 minutes, and eight numbered bands mark where the GPU slowed itself down"></figure>
 </section>
 
 <section class="wrap"><div class="get">

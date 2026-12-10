@@ -185,23 +185,8 @@ h2 .ro { font-size: 20px; line-height: 32px; padding: 0 8px; }
 .trace-sec { padding-top: 96px; display: grid; grid-template-columns: 1fr 2fr; gap: 48px; align-items: center; }
 .trace-head { display: grid; gap: 16px; }
 .trace-head p { color: var(--text-2); }
-.trace-card { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 24px; display: grid; gap: 20px; }
-.trace .g { stroke: var(--line); stroke-width: 1; }
-.trace .gm { stroke: var(--line-2); stroke-width: 1; }
-.trace .lbl { fill: var(--text-3); font: 500 11px var(--mono); }
-.trace polyline { fill: none; stroke-linejoin: round; stroke-linecap: round; }
-.trace .cpu { stroke: var(--accent); stroke-width: 2; }
-.trace .gpu { stroke: var(--text-3); stroke-width: 1.5; }
-.trace .peak { fill: var(--surface); stroke: var(--accent); stroke-width: 2; }
-.trace .peak-rule { stroke: var(--accent); stroke-width: 1; stroke-dasharray: 2 4; opacity: 0.6; }
-.trace .peak-lbl { fill: var(--accent); font: 500 13px var(--mono); }
-.readouts { margin: 0; display: flex; flex-wrap: wrap; gap: 12px 32px; }
-.readouts div { display: grid; gap: 4px; }
-.readouts dt { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-3); }
-.readouts dd { margin: 0; color: var(--text-3); font-size: 13px; }
-.key { width: 12px; height: 2px; border-radius: 1px; }
-.key.cpu { background: var(--accent); }
-.key.gpu { background: var(--text-3); }
+.trace-head .note { color: var(--text-3); font-size: 14px; }
+.chart-shot { margin: 0; border-radius: 16px; overflow: hidden; border: 1px solid var(--line); box-shadow: var(--shadow); }
 
 .get {
   margin: 96px 0; display: grid; grid-template-columns: 1fr auto; gap: 48px; align-items: center;
@@ -350,10 +335,6 @@ td { color: var(--text-2); font-variant-numeric: tabular-nums; }
   .lede { font-size: 17px; }
   .feats { grid-template-columns: 1fr; gap: 24px; padding-top: 64px; }
   .trace-sec { grid-template-columns: 1fr; gap: 24px; padding-top: 64px; }
-  .trace-card { padding: 16px; }
-  /* The chart scales to about half size on a phone; keep its labels at 11px or more. */
-  .trace .lbl { font-size: 22px; }
-  .trace .peak-lbl { font-size: 26px; }
   .get { grid-template-columns: 1fr; gap: 24px; margin: 64px 0; padding: 24px; }
   .narrow { padding-top: 40px; padding-bottom: 64px; }
   .docs { grid-template-columns: 1fr; gap: 32px; padding: 32px 20px 64px; }
