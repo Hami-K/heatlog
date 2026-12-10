@@ -41,6 +41,20 @@ const MODULES_URL: &str =
 const MODULES_SHA256: &str = "09698897ce19b92f1043a2e322cfcf0b1fe823e0b576971b178a65244fb0af9d";
 const INTEL_MODULE: &str = "IntelMSR.bin";
 const AMD_MODULE: &str = "AMDFamily17.bin";
+/// Each module's own checksum, out of the bundle above. The cache sits in
+/// a folder any program the user runs can write to, and the module goes
+/// to the driver from an elevated heatlog, so it is checked every time it
+/// is read, not only when the bundle was downloaded.
+const MODULE_SHA256: [(&str, &str); 2] = [
+    (
+        INTEL_MODULE,
+        "30a5a302283de1e080dfee99e686eca91d7e53e911095cb91a320fb961f1ce12",
+    ),
+    (
+        AMD_MODULE,
+        "dae74615761b78bdf064dfb3e136252ddcc6fc727d88f14738d0e5800d427a91",
+    ),
+];
 
 /// Intel: IA32_THERM_STATUS is per core, IA32_PACKAGE_THERM_STATUS is the
 /// package, and both report how far *below* Tjmax the CPU is.
@@ -468,7 +482,23 @@ fn modules_dir() -> Result<PathBuf> {
 /// temperature reading is allowed to wait on the network.
 fn cached_module(name: &str) -> Result<Vec<u8>> {
     let path = modules_dir()?.join(name);
-    fs::read(&path).with_context(|| format!("reading {}", path.display()))
+    let blob = fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
+    // Refused, never deleted: an elevated heatlog deleting a path in a
+    // folder others can redirect would delete whatever it points at.
+    if !module_is_genuine(name, &blob) {
+        bail!(
+            "{} is not PawnIO's official module, so it was not loaded",
+            path.display()
+        );
+    }
+    Ok(blob)
+}
+
+fn module_is_genuine(name: &str, blob: &[u8]) -> bool {
+    let actual = format!("{:x}", Sha256::digest(blob));
+    MODULE_SHA256
+        .iter()
+        .any(|(module, sha)| *module == name && *sha == actual)
 }
 
 /// Downloads the official module bundle once, if it is not cached
@@ -527,6 +557,18 @@ fn extract(archive: &Path, dir: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_official_module_bytes_reach_the_driver() {
+        assert!(!module_is_genuine(INTEL_MODULE, b"anything else"));
+        assert!(!module_is_genuine("Other.bin", b""));
+        // Each pin names its own module, not just any listed hash.
+        let cached = modules_dir().unwrap();
+        if let Ok(intel) = fs::read(cached.join(INTEL_MODULE)) {
+            assert!(module_is_genuine(INTEL_MODULE, &intel));
+            assert!(!module_is_genuine(AMD_MODULE, &intel));
+        }
+    }
 
     #[test]
     fn an_intel_register_pair_decodes_to_the_temperature_the_cpu_reports() {

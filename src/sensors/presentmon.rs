@@ -246,13 +246,49 @@ pub fn ensure() -> Result<()> {
         .into_reader()
         .read_to_end(&mut bytes)
         .context("reading PresentMon")?;
-    if format!("{:x}", Sha256::digest(&bytes)) != SHA256 {
+    if !matches_pin(&bytes) {
         bail!("the PresentMon download did not match its pinned checksum");
     }
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     }
     std::fs::write(&path, bytes).with_context(|| format!("writing {}", path.display()))
+}
+
+/// The downloaded PresentMon, held open so that nothing can change or
+/// replace it until the handle is dropped, and checked against the pinned
+/// checksum again. It sits in a folder any program the user runs can write
+/// to, and heatlog starts it as administrator: checking only at download
+/// would let a swapped file run elevated.
+fn verified() -> Result<(PathBuf, std::fs::File)> {
+    let path = exe_path()?;
+    let (file, bytes) = hold(&path)?;
+    // Refused, never deleted: an elevated heatlog deleting a path in a
+    // folder others can redirect would delete whatever it points at.
+    if !matches_pin(&bytes) {
+        bail!("PresentMon had changed since it was downloaded, so it was not run");
+    }
+    Ok((path, file))
+}
+
+/// Opens a file so others may read it (Windows must, to start it) but
+/// never write, rename or delete it, and reads it whole.
+fn hold(path: &std::path::Path) -> Result<(std::fs::File, Vec<u8>)> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_SHARE_READ: u32 = 1;
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .open(path)
+        .with_context(|| format!("opening {}", path.display()))?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)
+        .with_context(|| format!("reading {}", path.display()))?;
+    Ok((file, bytes))
+}
+
+fn matches_pin(bytes: &[u8]) -> bool {
+    format!("{:x}", Sha256::digest(bytes)) == SHA256
 }
 
 /// Why frames per second are, or are not, being read.
@@ -287,7 +323,8 @@ pub struct FpsWatch {
 
 impl FpsWatch {
     pub fn start() -> Result<Self> {
-        let mut command = Command::new(exe_path()?);
+        let (exe, _held) = verified()?;
+        let mut command = Command::new(exe);
         command
             .args([
                 "--v1_metrics",
@@ -372,12 +409,12 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// running, and a leftover PresentMon session stops every new one from
 /// starting - heatlog's next run, and other FPS tools - until it is ended.
 pub fn end_session() {
-    let Ok(exe) = exe_path() else {
-        return;
-    };
-    if !exe.is_file() || !crate::elevate::is_elevated() {
+    if !is_downloaded() || !crate::elevate::is_elevated() {
         return;
     }
+    let Ok((exe, _held)) = verified() else {
+        return;
+    };
     let _ = Command::new(exe)
         .args(["--terminate_existing_session", "--session_name", SESSION])
         .stdin(Stdio::null())
@@ -490,6 +527,30 @@ impl Columns {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_checked_presentmon_cannot_be_swapped_before_it_starts() {
+        let dir = std::env::temp_dir().join(format!("heatlog-hold-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("PresentMon.exe");
+        std::fs::write(&exe, b"genuine").unwrap();
+        let (held, bytes) = hold(&exe).unwrap();
+        assert_eq!(bytes, b"genuine");
+        assert!(!matches_pin(&bytes));
+        assert!(std::fs::write(&exe, b"evil").is_err());
+        assert!(std::fs::rename(&exe, dir.join("moved.exe")).is_err());
+        assert!(std::fs::remove_file(&exe).is_err());
+        // Windows itself can still read it to start it.
+        assert_eq!(std::fs::read(&exe).unwrap(), b"genuine");
+        drop(held);
+        let tool = dir.join("tool.exe");
+        std::fs::copy(crate::shell::system32("whoami.exe"), &tool).unwrap();
+        let (_held, _) = hold(&tool).unwrap();
+        let ran = Command::new(&tool).stdout(Stdio::null()).status().unwrap();
+        assert!(ran.success());
+        drop(_held);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn the_csv_is_read_by_column_name() {
