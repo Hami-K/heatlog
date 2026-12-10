@@ -966,15 +966,20 @@ impl eframe::App for App {
                     Some(_) => "report".to_string(),
                     None => format!("page-{:?}", self.page),
                 };
-                egui::ScrollArea::vertical()
+                let area = egui::ScrollArea::vertical()
                     .id_salt(scroll_id)
-                    .auto_shrink(false)
-                    .show(ui, |ui| {
-                        // Room for the scrollbar, so it never sits on a card.
-                        ui.set_max_width(ui.available_width() - 12.0);
-                        self.page_body(ui);
-                        ui.add_space(28.0);
-                    });
+                    .auto_shrink(false);
+                #[cfg(feature = "shots")]
+                let area = match shots::scroll() {
+                    Some(y) => area.vertical_scroll_offset(y),
+                    None => area,
+                };
+                area.show(ui, |ui| {
+                    // Room for the scrollbar, so it never sits on a card.
+                    ui.set_max_width(ui.available_width() - 12.0);
+                    self.page_body(ui);
+                    ui.add_space(28.0);
+                });
             });
     }
 }

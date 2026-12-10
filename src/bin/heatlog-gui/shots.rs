@@ -4,7 +4,8 @@
 //!
 //! `heatlog-gui --shots <out dir> --appdata <dir>` runs heatlog against a
 //! scratch settings folder (recordings in `<dir>\heatlog\sessions`), walks
-//! through the pages below, saves one PNG each, then quits.
+//! through the pages below, saves one PNG each, then quits. `--set site`
+//! takes the website's shots instead, from a real recording.
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -12,12 +13,14 @@ use std::time::Instant;
 
 use eframe::egui;
 
-use crate::{compare, theme, App, Nav, Page};
+use crate::{compare, theme, view, App, Nav, Page};
 
 enum Go {
     Page(Page),
     Open(&'static str),
     Compare(&'static str, &'static str),
+    /// A recording's temperature chart, scrolled down by this many points.
+    Chart(&'static str, f32),
 }
 
 struct Step {
@@ -61,8 +64,20 @@ const STEPS: &[Step] = &[
     },
 ];
 
+const SITE_SCROLL: f32 = 700.0;
+
+/// The website's report shot: the sample session with a slowdown, in
+/// dark, scrolled down to its chart.
+const SITE_STEPS: &[Step] = &[Step {
+    file: "report-dark",
+    dark: true,
+    go: Go::Chart("2026-12-05_22-15-19.jsonl", SITE_SCROLL),
+    settle: 4.0,
+}];
+
 struct Run {
     out: PathBuf,
+    steps: &'static [Step],
     step: usize,
     entered: Option<Instant>,
     asked: bool,
@@ -86,6 +101,11 @@ pub fn from_args() {
     if let Some(out) = value("--shots") {
         *RUN.lock().unwrap() = Some(Run {
             out: PathBuf::from(out),
+            steps: if value("--set").as_deref() == Some("site") {
+                SITE_STEPS
+            } else {
+                STEPS
+            },
             step: 0,
             entered: None,
             asked: false,
@@ -93,11 +113,21 @@ pub fn from_args() {
     }
 }
 
+/// Where the page's scroll should sit for the current step, if anywhere.
+pub fn scroll() -> Option<f32> {
+    let guard = RUN.lock().unwrap();
+    let run = guard.as_ref()?;
+    match run.steps.get(run.step)?.go {
+        Go::Chart(_, y) => Some(y),
+        _ => None,
+    }
+}
+
 pub fn tick(app: &mut App, ctx: &egui::Context) {
     let mut guard = RUN.lock().unwrap();
     let Some(run) = guard.as_mut() else { return };
     ctx.request_repaint();
-    let Some(step) = STEPS.get(run.step) else {
+    let Some(step) = run.steps.get(run.step) else {
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         return;
     };
@@ -114,6 +144,12 @@ pub fn tick(app: &mut App, ctx: &egui::Context) {
         match &step.go {
             Go::Page(page) => app.go(Nav::Page(*page)),
             Go::Open(file) => app.go(Nav::Open(sessions.join(file))),
+            Go::Chart(file, _) => {
+                app.go(Nav::Open(sessions.join(file)));
+                if let Some(v) = app.view.as_mut() {
+                    v.tab = view::Tab::Temperature;
+                }
+            }
             Go::Compare(a, b) => {
                 app.go(Nav::Page(Page::Recordings));
                 app.comparison = Some(Box::new(

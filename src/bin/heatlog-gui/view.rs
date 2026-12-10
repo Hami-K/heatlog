@@ -98,7 +98,7 @@ pub struct Loaded {
     explanation: String,
     causes: Vec<causes::Cause>,
     pub charts: Vec<ChartView>,
-    tab: Tab,
+    pub tab: Tab,
     /// The last export: a success fades, a failure stays until dismissed.
     export_status: Option<Result<crate::Status, String>>,
     /// Every stretch where the machine held performance back.
