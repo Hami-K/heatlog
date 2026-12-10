@@ -1,6 +1,7 @@
 pub mod cpu;
 mod cpu_freq;
 pub mod cpu_temp;
+pub mod focus;
 pub mod gpu;
 pub mod hwinfo;
 pub mod pawnio;

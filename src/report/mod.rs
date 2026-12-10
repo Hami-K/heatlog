@@ -21,6 +21,12 @@ const DROP_RATIO: f64 = 0.75;
 pub struct Summary {
     pub started: DateTime<Local>,
     pub game: Option<String>,
+    /// The game is one of the user's games, not just the program that
+    /// was fullscreen for most of the session.
+    pub game_listed: bool,
+    /// Time the game was not in front, left out of the frame rate and
+    /// the slowdowns.
+    pub away_secs: u64,
     pub interval_secs: u64,
     pub duration_secs: u64,
     pub sample_count: usize,
@@ -56,18 +62,23 @@ pub struct FpsSummary {
     pub stutters: u64,
 }
 
-fn analyze_fps(samples: &[Sample]) -> Option<FpsSummary> {
+fn analyze_fps(samples: &[Sample], away: &[bool]) -> Option<FpsSummary> {
+    let in_game = || {
+        samples
+            .iter()
+            .zip(away)
+            .filter(|(_, away)| !**away)
+            .filter_map(|(s, _)| s.fps.as_ref())
+    };
     let mut counts: std::collections::BTreeMap<&str, usize> = Default::default();
-    for fps in samples.iter().filter_map(|s| s.fps.as_ref()) {
+    for fps in in_game() {
         *counts.entry(fps.app.as_str()).or_default() += 1;
     }
     let app = counts.into_iter().max_by_key(|(_, n)| *n)?.0;
     // Only that program's frames: a launcher or the desktop before the
     // game started would otherwise pull the figures around.
     let stats = crate::sensors::presentmon::stats(
-        samples
-            .iter()
-            .filter_map(|s| s.fps.as_ref())
+        in_game()
             .filter(|f| f.app == app)
             .map(|f| f.frame_hist.as_slice()),
     )?;
@@ -172,9 +183,56 @@ pub struct CpuThrottle {
     pub longest_at_secs: u64,
 }
 
+/// The game a session was about, and whether it is one of the user's
+/// games: the one auto-record waited for, else the listed game most
+/// often in front, else a program fullscreen for most of the session.
+pub fn game_of(session: &Session) -> Option<(String, bool)> {
+    if let Some(game) = &session.meta.game {
+        return Some((game.clone(), true));
+    }
+    let mut listed: std::collections::BTreeMap<&str, usize> = Default::default();
+    let mut other: std::collections::BTreeMap<&str, usize> = Default::default();
+    for front in session.samples.iter().filter_map(|s| s.front.as_ref()) {
+        let counts = if front.listed {
+            &mut listed
+        } else {
+            &mut other
+        };
+        *counts.entry(front.app.as_str()).or_default() += 1;
+    }
+    if let Some((app, _)) = listed.into_iter().max_by_key(|(_, n)| *n) {
+        return Some((app.to_string(), true));
+    }
+    other
+        .into_iter()
+        .max_by_key(|(_, n)| *n)
+        .filter(|(_, n)| n * 2 > session.samples.len())
+        .map(|(app, _)| (app.to_string(), false))
+}
+
+/// For each sample, whether the session's game was not in front: the
+/// user was alt-tabbed, or the game had not started yet. All false for
+/// sessions that did not record what was in front, or had no game.
+pub fn away_flags(session: &Session) -> Vec<bool> {
+    let game = game_of(session).filter(|_| session.meta.tracks_front);
+    session
+        .samples
+        .iter()
+        .map(|s| {
+            game.as_ref().is_some_and(|(game, _)| {
+                !s.front
+                    .as_ref()
+                    .is_some_and(|f| f.app.eq_ignore_ascii_case(game))
+            })
+        })
+        .collect()
+}
+
 pub fn analyze(session: &Session) -> Result<Summary> {
     let samples = &session.samples;
     ensure!(!samples.is_empty(), "session contains no samples");
+    let away = away_flags(session);
+    let game = game_of(session);
 
     let interval = session.meta.interval_secs.max(1);
     let t0 = samples[0].t_ms;
@@ -186,16 +244,18 @@ pub fn analyze(session: &Session) -> Result<Summary> {
 
     Ok(Summary {
         started: session.meta.started,
-        game: session.meta.game.clone(),
+        game_listed: game.as_ref().is_some_and(|(_, listed)| *listed),
+        game: game.map(|(name, _)| name),
+        away_secs: away.iter().filter(|a| **a).count() as u64 * interval,
         interval_secs: interval,
         duration_secs,
         sample_count: samples.len(),
         gpu_name: session.meta.gpu_name.clone(),
         cpu_name: session.meta.cpu_name.clone(),
-        gpu: analyze_gpu(samples, &offsets, interval),
+        gpu: analyze_gpu(samples, &offsets, interval, &away),
         gpu_source: session.meta.gpu_source.clone(),
         gpu2: analyze_second_gpu(samples, &offsets, session.meta.gpu2_name.clone()),
-        cpu: analyze_cpu(samples, &offsets, interval),
+        cpu: analyze_cpu(samples, &offsets, interval, &away),
         cpu_temp: series(
             samples
                 .iter()
@@ -213,7 +273,7 @@ pub fn analyze(session: &Session) -> Result<Summary> {
         ),
         cooling: cooling_verdict(samples),
         power: analyze_power(samples, &offsets, interval),
-        fps: analyze_fps(samples),
+        fps: analyze_fps(samples, &away),
     })
 }
 
@@ -252,20 +312,34 @@ fn analyze_power(samples: &[Sample], offsets: &[u64], interval: u64) -> Option<P
     (summary.measured_secs > 0).then_some(summary)
 }
 
-fn analyze_gpu(samples: &[Sample], offsets: &[u64], interval: u64) -> Option<GpuSummary> {
-    let gpu: Vec<(u64, &crate::session::GpuSample)> = samples
+fn analyze_gpu(
+    samples: &[Sample],
+    offsets: &[u64],
+    interval: u64,
+    away: &[bool],
+) -> Option<GpuSummary> {
+    let all: Vec<(u64, &crate::session::GpuSample, bool)> = samples
         .iter()
         .zip(offsets)
-        .filter_map(|(s, &t)| s.gpu.as_ref().map(|g| (t, g)))
+        .zip(away)
+        .filter_map(|((s, &t), &away)| s.gpu.as_ref().map(|g| (t, g, away)))
         .collect();
-    if gpu.is_empty() {
+    if all.is_empty() {
         return None;
     }
+    let gpu: Vec<(u64, &crate::session::GpuSample)> = all.iter().map(|&(t, g, _)| (t, g)).collect();
+    // Slowdowns count only while the game was in front.
+    let in_game: Vec<(u64, &crate::session::GpuSample)> = all
+        .iter()
+        .filter(|(_, _, away)| !away)
+        .map(|&(t, g, _)| (t, g))
+        .collect();
 
     // A GPU that never reported throttling at all is a different thing
     // from one that reported none.
     let reportable = gpu.iter().any(|(_, g)| g.throttle.is_some());
     let throttle = reportable.then(|| {
+        let gpu = &in_game;
         let reasons: BTreeSet<&String> = gpu
             .iter()
             .filter_map(|(_, g)| g.throttle.as_ref())
@@ -334,7 +408,9 @@ fn max_core(s: &Sample) -> u64 {
 
 /// Per-sample CPU throttle flags, shared by the text summary and the HTML
 /// chart shading so the heuristic lives in one place.
-pub(crate) fn cpu_throttle_flags(samples: &[Sample]) -> Option<(u64, Vec<bool>)> {
+/// Samples where the game was not in front (see [`away_flags`]) are
+/// never flagged.
+pub(crate) fn cpu_throttle_flags(samples: &[Sample], away: &[bool]) -> Option<(u64, Vec<bool>)> {
     let mut loaded_clocks: Vec<u64> = samples
         .iter()
         .filter(|s| s.cpu.usage_pct > BASELINE_LOAD_PCT)
@@ -348,14 +424,19 @@ pub(crate) fn cpu_throttle_flags(samples: &[Sample]) -> Option<(u64, Vec<bool>)>
         let threshold = baseline as f64 * DROP_RATIO;
         let flags = samples
             .iter()
-            .map(|s| s.cpu.usage_pct > LOAD_PCT && (max_core(s) as f64) < threshold)
+            .enumerate()
+            .map(|(i, s)| {
+                s.cpu.usage_pct > LOAD_PCT
+                    && (max_core(s) as f64) < threshold
+                    && !away.get(i).copied().unwrap_or(false)
+            })
             .collect();
         (baseline, flags)
     })
 }
 
-fn analyze_cpu(samples: &[Sample], offsets: &[u64], interval: u64) -> CpuSummary {
-    let throttle = cpu_throttle_flags(samples).map(|(baseline, flags)| {
+fn analyze_cpu(samples: &[Sample], offsets: &[u64], interval: u64, away: &[bool]) -> CpuSummary {
+    let throttle = cpu_throttle_flags(samples, away).map(|(baseline, flags)| {
         let runs = episodes(&flags);
         CpuThrottle {
             baseline_mhz: baseline,
@@ -527,7 +608,21 @@ pub fn verdict_lines(s: &Summary) -> (&'static str, Vec<String>) {
         ),
         Cooling::Unknown => {}
     }
+    lines.extend(away_line(s));
     (class, lines)
+}
+
+/// "Left out 7 minutes while you were alt-tabbed out of ...", when any
+/// time was.
+pub fn away_line(s: &Summary) -> Option<String> {
+    (s.away_secs > 0).then(|| {
+        let game = s.game.as_deref().unwrap_or("the game");
+        format!(
+            "Left out {} while you were alt-tabbed out of {}: the frame rate and slowdowns count only time in the game.",
+            patterns::about(s.away_secs).trim_start_matches("about "),
+            game.strip_suffix(".exe").unwrap_or(game),
+        )
+    })
 }
 
 /// Compares fan speed during thermal throttling against the fastest the
@@ -631,6 +726,9 @@ pub fn text(s: &Summary) -> String {
         s.sample_count,
         s.interval_secs
     );
+    if let Some(line) = away_line(s) {
+        outln!(out, "{line}");
+    }
 
     if let Some(fps) = &s.fps {
         outln!(
@@ -874,6 +972,7 @@ mod tests {
             top_procs: Vec::new(),
             power: None,
             fps: None,
+            front: None,
         }
     }
 
@@ -890,9 +989,91 @@ mod tests {
                 gpu2_name: None,
                 cpu_temp_source: Some("test".into()),
                 game: None,
+                tracks_front: false,
             },
             samples,
         }
+    }
+
+    fn front(app: &str, listed: bool) -> Option<crate::sensors::focus::Front> {
+        Some(crate::sensors::focus::Front {
+            app: app.into(),
+            listed,
+        })
+    }
+
+    /// 40 s in a listed game, then 20 s alt-tabbed in which the GPU
+    /// reports a thermal slowdown: left out of the verdict, the
+    /// slowdowns and the frame rate, and said so.
+    #[test]
+    fn time_alt_tabbed_is_left_out() {
+        let mut samples: Vec<Sample> = (0..60)
+            .map(|i| match i < 40 {
+                true => sample(i, 70, &[], 20.0, 4000),
+                false => sample(i, 88, &["thermal"], 20.0, 4000),
+            })
+            .collect();
+        for (i, s) in samples.iter_mut().enumerate() {
+            let in_game = i < 40;
+            s.front = if in_game {
+                front("Game.exe", true)
+            } else {
+                None
+            };
+            s.fps = Some(crate::sensors::presentmon::FpsSample {
+                app: "Game.exe".into(),
+                fps: if in_game { 100.0 } else { 10.0 },
+                frame_hist: vec![(
+                    if in_game { 20 } else { 200 },
+                    if in_game { 100 } else { 10 },
+                )],
+            });
+        }
+        let mut s = session(samples);
+        s.meta.tracks_front = true;
+        let summary = analyze(&s).unwrap();
+        assert_eq!(summary.game.as_deref(), Some("Game.exe"));
+        assert!(summary.game_listed);
+        assert_eq!(summary.away_secs, 20);
+        let throttle = summary.gpu.as_ref().unwrap().throttle.as_ref().unwrap();
+        assert!(throttle.is_empty(), "{:?}", throttle.len());
+        assert!((summary.fps.as_ref().unwrap().avg_fps - 100.0).abs() < 1.0);
+        assert!(slowdowns::find(&s, &summary).is_empty());
+        let (_, lines) = verdict_lines(&summary);
+        assert!(
+            lines.iter().any(|l| l.contains("alt-tabbed out of Game")),
+            "{lines:?}"
+        );
+
+        // The same file from before heatlog tracked the front: nothing left out.
+        s.meta.tracks_front = false;
+        let old = analyze(&s).unwrap();
+        assert_eq!(old.away_secs, 0);
+        assert_eq!(slowdowns::find(&s, &old).len(), 1);
+    }
+
+    /// No listed game: a program fullscreen for most of the session is
+    /// taken for the game, and marked as not listed; less than half is not.
+    #[test]
+    fn a_fullscreen_program_names_the_session_only_when_it_was_mostly_in_front() {
+        let make = |fullscreen_secs: i64| {
+            let mut s = session(
+                (0..60)
+                    .map(|i| {
+                        let mut s = sample(i, 70, &[], 20.0, 4000);
+                        s.front = (i < fullscreen_secs)
+                            .then(|| front("Odd.exe", false))
+                            .flatten();
+                        s
+                    })
+                    .collect(),
+            );
+            s.meta.tracks_front = true;
+            s
+        };
+        assert_eq!(game_of(&make(40)), Some(("Odd.exe".to_string(), false)));
+        assert_eq!(game_of(&make(30)), None);
+        assert_eq!(analyze(&make(30)).unwrap().away_secs, 0);
     }
 
     #[test]
@@ -1030,6 +1211,8 @@ mod tests {
         Summary {
             started: chrono::Local::now(),
             game: None,
+            game_listed: false,
+            away_secs: 0,
             interval_secs: 1,
             duration_secs: 600,
             sample_count: 600,
@@ -1076,6 +1259,8 @@ mod tests {
         let summary = Summary {
             started: chrono::Local::now(),
             game: None,
+            game_listed: false,
+            away_secs: 0,
             interval_secs: 1,
             duration_secs: 3600,
             sample_count: 3600,

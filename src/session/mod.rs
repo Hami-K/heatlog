@@ -34,6 +34,10 @@ pub struct SessionMeta {
     pub gpu2_name: Option<String>,
     pub cpu_temp_source: Option<String>,
     pub game: Option<String>,
+    /// Each sample says which game, if any, was in front. Older files
+    /// do not, and nothing in them is taken for time spent alt-tabbed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tracks_front: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -63,6 +67,9 @@ pub struct Sample {
     /// Frames per second, when PresentMon was running.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fps: Option<FpsSample>,
+    /// The game, or fullscreen program, in front; None for anything else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub front: Option<crate::sensors::focus::Front>,
 }
 
 impl Sample {
@@ -90,6 +97,7 @@ impl Sample {
             top_procs,
             power,
             fps: None,
+            front: None,
         }
     }
 }
@@ -339,6 +347,7 @@ mod tests {
             gpu2_name: None,
             cpu_temp_source: None,
             game: None,
+            tracks_front: false,
         }
     }
 
@@ -358,6 +367,7 @@ mod tests {
             top_procs: Vec::new(),
             power: None,
             fps: None,
+            front: None,
         })
         .unwrap()
     }

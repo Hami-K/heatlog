@@ -63,8 +63,10 @@ impl Slowdown {
 
 /// Every sample where something was holding performance back: the GPU
 /// said so, or the CPU clock-drop estimate fired.
+/// Never while the game was not in front.
 pub fn slow_flags(session: &Session) -> Vec<bool> {
-    let cpu_flags = cpu_throttle_flags(&session.samples)
+    let away = super::away_flags(session);
+    let cpu_flags = cpu_throttle_flags(&session.samples, &away)
         .map(|(_, flags)| flags)
         .unwrap_or_default();
     session
@@ -72,8 +74,9 @@ pub fn slow_flags(session: &Session) -> Vec<bool> {
         .iter()
         .enumerate()
         .map(|(i, sample)| {
-            gpu_reasons(sample).is_some_and(|reasons| !reasons.is_empty())
-                || cpu_flags.get(i).copied().unwrap_or(false)
+            !away[i]
+                && (gpu_reasons(sample).is_some_and(|reasons| !reasons.is_empty())
+                    || cpu_flags.get(i).copied().unwrap_or(false))
         })
         .collect()
 }
@@ -389,6 +392,7 @@ mod tests {
                     fans: Vec::new(),
                     power: None,
                     fps: None,
+                    front: None,
                     top_procs: match throttling {
                         true => vec![
                             ProcSample {
@@ -423,6 +427,7 @@ mod tests {
                 gpu2_name: None,
                 cpu_temp_source: Some("test".into()),
                 game: Some("Game.exe".into()),
+                tracks_front: false,
             },
             samples,
         }

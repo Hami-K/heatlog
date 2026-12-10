@@ -78,7 +78,7 @@ const NOT_GAMES: &[&str] = &[
     "heatlog.exe",
 ];
 
-fn not_a_game(app: &str) -> bool {
+pub(crate) fn not_a_game(app: &str) -> bool {
     NOT_GAMES.iter().any(|n| n.eq_ignore_ascii_case(app))
 }
 
@@ -101,48 +101,6 @@ fn pick<'a>(
         .max_by_key(|(_, _, frames)| *frames)
         .or_else(|| apps.iter().find(|(_, pid, _)| Some(*pid) == fullscreen_pid))
         .map(|(app, _, _)| *app)
-}
-
-/// The process whose window is in front and covers its whole monitor:
-/// a game in fullscreen or borderless fullscreen.
-fn fullscreen_pid() -> Option<u32> {
-    use windows::Win32::Foundation::RECT;
-    use windows::Win32::Graphics::Gdi::{
-        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
-    };
-    use windows::Win32::UI::WindowsAndMessaging::{
-        GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId,
-    };
-    // SAFETY: read-only queries about the foreground window, with
-    // structs we own and initialise.
-    unsafe {
-        let window = GetForegroundWindow();
-        if window.is_invalid() {
-            return None;
-        }
-        let mut rect = RECT::default();
-        GetWindowRect(window, &mut rect).ok()?;
-        let mut monitor = MONITORINFO {
-            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        if !GetMonitorInfoW(
-            MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST),
-            &mut monitor,
-        )
-        .as_bool()
-        {
-            return None;
-        }
-        let m = monitor.rcMonitor;
-        if rect.left > m.left || rect.top > m.top || rect.right < m.right || rect.bottom < m.bottom
-        {
-            return None;
-        }
-        let mut pid = 0;
-        GetWindowThreadProcessId(window, Some(&mut pid));
-        (pid != 0).then_some(pid)
-    }
 }
 
 /// One second of frames from the busiest program.
@@ -392,7 +350,7 @@ impl FpsWatch {
                 .iter()
                 .map(|(app, (pid, times))| (app.as_str(), *pid, times.len())),
             games,
-            fullscreen_pid(),
+            super::focus::foreground().and_then(|(pid, full)| full.then_some(pid)),
         )?
         .to_string();
         let (_, times) = by_app.remove(&chosen)?;

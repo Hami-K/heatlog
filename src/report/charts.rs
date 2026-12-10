@@ -30,6 +30,8 @@ pub struct ChartData {
     pub bands: Vec<(f64, f64)>,
     /// "gpu" (driver-reported) or "cpu" (estimated).
     pub band_class: &'static str,
+    /// (start, end) second ranges where the game was not in front.
+    pub away: Vec<(f64, f64)>,
     pub y: YAxis,
 }
 
@@ -39,18 +41,22 @@ pub fn build(session: &Session, summary: &Summary) -> Vec<ChartData> {
     let t0 = samples.first().map(|s| s.t_ms).unwrap_or(0);
     let xs: Vec<f64> = samples.iter().map(|s| secs_f64(s.t_ms - t0)).collect();
 
+    let away = super::away_flags(session);
+    let away_bands = regions(&away, &xs, summary.interval_secs as f64);
     let gpu_flags: Vec<bool> = samples
         .iter()
-        .map(|s| {
-            s.gpu.as_ref().is_some_and(|g| {
-                g.throttle
-                    .as_ref()
-                    .is_some_and(|reasons| !reasons.is_empty())
-            })
+        .zip(&away)
+        .map(|(s, away)| {
+            !away
+                && s.gpu.as_ref().is_some_and(|g| {
+                    g.throttle
+                        .as_ref()
+                        .is_some_and(|reasons| !reasons.is_empty())
+                })
         })
         .collect();
     let gpu_bands = regions(&gpu_flags, &xs, summary.interval_secs as f64);
-    let cpu_bands = cpu_throttle_flags(samples)
+    let cpu_bands = cpu_throttle_flags(samples, &away)
         .map(|(_, flags)| regions(&flags, &xs, summary.interval_secs as f64))
         .unwrap_or_default();
 
@@ -88,6 +94,7 @@ pub fn build(session: &Session, summary: &Summary) -> Vec<ChartData> {
             points: pick(&|s| s.fps.as_ref().map(|f| f64::from(f.fps))),
             bands: gpu_bands_for_fps,
             band_class: "gpu",
+            away: away_bands.clone(),
             y: YAxis::FromZero,
         },
         ChartData {
@@ -101,6 +108,7 @@ pub fn build(session: &Session, summary: &Summary) -> Vec<ChartData> {
             points: pick(&|s| s.gpu.as_ref().and_then(|g| g.temp_c).map(f64::from)),
             bands: gpu_bands.clone(),
             band_class: "gpu",
+            away: away_bands.clone(),
             y: YAxis::Temp { hot_from: 85.0 },
         },
         ChartData {
@@ -119,6 +127,7 @@ pub fn build(session: &Session, summary: &Summary) -> Vec<ChartData> {
             }),
             bands: gpu_bands.clone(),
             band_class: "gpu",
+            away: away_bands.clone(),
             y: YAxis::FromZero,
         },
         ChartData {
@@ -132,6 +141,7 @@ pub fn build(session: &Session, summary: &Summary) -> Vec<ChartData> {
             points: pick(&|s| s.gpu.as_ref().and_then(|g| g.power_w)),
             bands: gpu_bands.clone(),
             band_class: "gpu",
+            away: away_bands.clone(),
             y: YAxis::FromZero,
         },
         ChartData {
@@ -145,6 +155,7 @@ pub fn build(session: &Session, summary: &Summary) -> Vec<ChartData> {
             points: pick(&|s| s.gpu.as_ref().map(|g| f64::from(g.util_pct))),
             bands: gpu_bands.clone(),
             band_class: "gpu",
+            away: away_bands.clone(),
             y: YAxis::Pct,
         },
         ChartData {
@@ -158,6 +169,7 @@ pub fn build(session: &Session, summary: &Summary) -> Vec<ChartData> {
             points: pick(&|s| Some(f64::from(s.cpu.usage_pct))),
             bands: cpu_bands.clone(),
             band_class: "cpu",
+            away: away_bands.clone(),
             y: YAxis::Pct,
         },
         ChartData {
@@ -178,6 +190,7 @@ pub fn build(session: &Session, summary: &Summary) -> Vec<ChartData> {
             }),
             bands: cpu_bands.clone(),
             band_class: "cpu",
+            away: away_bands.clone(),
             y: YAxis::FromZero,
         },
         ChartData {
@@ -191,6 +204,7 @@ pub fn build(session: &Session, summary: &Summary) -> Vec<ChartData> {
             points: pick(&|s| s.fastest_fan().map(f64::from)),
             bands: gpu_bands_for_fans,
             band_class: "gpu",
+            away: away_bands.clone(),
             y: YAxis::FromZero,
         },
         ChartData {
@@ -204,6 +218,7 @@ pub fn build(session: &Session, summary: &Summary) -> Vec<ChartData> {
             points: pick(&|s| s.cpu_temp_c.map(f64::from)),
             bands: cpu_bands,
             band_class: "cpu",
+            away: away_bands.clone(),
             y: YAxis::Temp { hot_from: 90.0 },
         },
     ];
@@ -211,6 +226,12 @@ pub fn build(session: &Session, summary: &Summary) -> Vec<ChartData> {
     charts
         .into_iter()
         .filter(|c| !c.points.is_empty())
+        .map(|mut c| {
+            if !c.away.is_empty() {
+                c.explain += " Grey marks time the game was not in front, left out of the frame rate and slowdowns.";
+            }
+            c
+        })
         .collect()
 }
 
@@ -339,6 +360,7 @@ mod tests {
             points,
             bands: Vec::new(),
             band_class: "cpu",
+            away: Vec::new(),
             y,
         }
     }

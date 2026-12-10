@@ -20,6 +20,8 @@ pub enum Action {
     None,
     Back,
     Delete(PathBuf),
+    /// Add this program to Your games: the user said yes.
+    AddGame(String),
 }
 
 /// The timeline's switcher: which kind of reading is charted.
@@ -98,6 +100,8 @@ pub struct Loaded {
     explanation: String,
     causes: Vec<causes::Cause>,
     pub charts: Vec<ChartView>,
+    /// Stretches the game was not in front, greyed on every chart.
+    away: Vec<(f64, f64)>,
     pub tab: Tab,
     /// The last export: a success fades, a failure stays until dismissed.
     export_status: Option<Result<crate::Status, String>>,
@@ -111,6 +115,9 @@ pub struct Loaded {
     confirm_delete: bool,
     /// What keeps happening in this game across recordings, if anything.
     pub pattern: Option<String>,
+    /// Ask whether the fullscreen program was the game: it is not in
+    /// Your games yet. Never added without a yes.
+    pub offer_game: bool,
 }
 
 pub fn load_session(path: &Path) -> anyhow::Result<Loaded> {
@@ -122,7 +129,9 @@ pub fn load_session(path: &Path) -> anyhow::Result<Loaded> {
     } else {
         lines.remove(0)
     };
-    let charts: Vec<ChartView> = charts::build(&session, &summary)
+    let built = charts::build(&session, &summary);
+    let away = built.first().map(|c| c.away.clone()).unwrap_or_default();
+    let charts: Vec<ChartView> = built
         .into_iter()
         .map(|c| {
             let (y_lo, y_hi, hot_from) = c.y_domain();
@@ -158,6 +167,7 @@ pub fn load_session(path: &Path) -> anyhow::Result<Loaded> {
         explanation: lines.join(" "),
         causes,
         charts,
+        away,
         tab,
         export_status: None,
         slowdowns,
@@ -165,7 +175,36 @@ pub fn load_session(path: &Path) -> anyhow::Result<Loaded> {
         moment: None,
         confirm_delete: false,
         pattern: None,
+        offer_game: false,
     })
+}
+
+/// "Was this your game?" for a program that was fullscreen most of a
+/// recording but is not in Your games: Some(true) to add it, Some(false)
+/// for no.
+pub fn game_offer(ui: &mut Ui, game: &str) -> Option<bool> {
+    let mut answer = None;
+    kit::card(ui, |ui| {
+        ui.label(RichText::new("Was this your game?").font(font::semibold(16.0)));
+        ui.label(
+            RichText::new(format!(
+                "{game} filled the screen for most of this recording. In Your games, \
+                 heatlog records it by name and leaves out the time you alt-tab away."
+            ))
+            .weak(),
+        );
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            if ui.button(format!("Add {game} to Your games")).clicked() {
+                answer = Some(true);
+            }
+            if ui.button("No").clicked() {
+                answer = Some(false);
+            }
+        });
+    });
+    ui.add_space(theme::GAP);
+    answer
 }
 
 pub fn verdict_color(class: &str, p: &theme::Palette) -> Color32 {
@@ -235,6 +274,13 @@ pub fn session_view(ui: &mut Ui, loaded: &mut Loaded) -> Action {
             }
         }
     });
+    if let Some(game) = loaded.summary.game.clone().filter(|_| loaded.offer_game) {
+        match game_offer(ui, &game) {
+            Some(true) => action = Action::AddGame(game),
+            Some(false) => loaded.offer_game = false,
+            None => {}
+        }
+    }
     let now = std::time::Instant::now();
     match &loaded.export_status {
         Some(Ok(status)) => {
@@ -563,15 +609,19 @@ fn timeline(ui: &mut Ui, loaded: &mut Loaded) {
                     y_ticks: kit::nice_ticks(chart_view.y_lo, chart_view.y_hi, 5),
                     y_label: Some(&y_label),
                     hot_from: chart_view.hot_from,
-                    bands: bands
-                        .iter()
-                        .enumerate()
-                        .map(|(i, (from, to, color))| Band {
+                    bands: (loaded.away.iter())
+                        .map(|&(from, to)| Band {
+                            from,
+                            to,
+                            color: p.muted,
+                            number: None,
+                        })
+                        .chain(bands.iter().enumerate().map(|(i, (from, to, color))| Band {
                             from: *from,
                             to: *to,
                             color: *color,
                             number: Some(i + 1),
-                        })
+                        }))
                         .collect(),
                     when: &when,
                 },

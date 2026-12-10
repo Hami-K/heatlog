@@ -31,5 +31,12 @@ record hardware readings only, untick **Record which programs were busy**
 in Settings, or set `record_processes = false` in the config file. Reports
 then skip the background-program suggestion and keep the rest.
 
-heatlog only ever reads the process list, which Windows shows to any
-program. It never looks inside another process.
+Each sample also notes which program was in front, but only when it is one
+of **Your games** or fills the whole screen; anything else in front is
+recorded as nothing in particular. That is how a report leaves out the time
+you were alt-tabbed out of the game, and it is recorded even with
+**Record which programs were busy** off.
+
+heatlog only ever reads the process list, and which window is in front,
+both of which Windows shows to any program. It never looks inside another
+process.

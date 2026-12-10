@@ -363,6 +363,9 @@ pub struct App {
     /// Unsaved settings, and where the user was going: a page, or
     /// closing (None).
     unsaved_ask: Option<Option<Nav>>,
+    /// A program fullscreen for most of the recording just saved, not in
+    /// Your games: asked about once, never added without a yes.
+    game_offer: Option<String>,
     install_rx: Option<Receiver<Result<(), String>>>,
     pub theme: theme::Choice,
     /// The Recordings page's search box and filter chip.
@@ -413,6 +416,7 @@ impl App {
             settings_base: SettingsDraft::from(&cfg),
             settings_flash: None,
             unsaved_ask: None,
+            game_offer: None,
             confirm_delete: None,
             confirm_delete_all: false,
             update: None,
@@ -647,6 +651,34 @@ impl App {
         }
     }
 
+    /// Adds a program to Your games, saving only that: other unsaved
+    /// edits on the Settings page stay unsaved.
+    fn add_game(&mut self, game: String) {
+        let mut cfg = heatlog::config::load_or_create().unwrap_or_default();
+        if !cfg.games.iter().any(|g| g.eq_ignore_ascii_case(&game)) {
+            cfg.games.push(game.clone());
+        }
+        match heatlog::config::save(&cfg) {
+            Ok(()) => {
+                for list in [&mut self.settings.games, &mut self.settings_base.games] {
+                    if !list.iter().any(|g| g.eq_ignore_ascii_case(&game)) {
+                        list.push(game.clone());
+                    }
+                }
+                if let Some(loaded) = &mut self.view {
+                    loaded.offer_game = false;
+                }
+                self.game_offer = None;
+                self.send(worker::Cmd::Settings {
+                    games: cfg.games,
+                    interval_secs: cfg.interval_secs,
+                });
+                self.set_status(&format!("Added {game} to Your games."));
+            }
+            Err(e) => self.error = Some(format!("could not save the setting: {e:#}")),
+        }
+    }
+
     /// Whether the Settings page holds edits that are not saved.
     pub fn settings_changed(&self) -> bool {
         let draft = SettingsDraft {
@@ -820,6 +852,18 @@ impl App {
                         path.file_name().unwrap_or_default().to_string_lossy()
                     ));
                     self.recordings = recordings::Recordings::load(ctx);
+                    self.game_offer = heatlog::session::read(&path)
+                        .ok()
+                        .and_then(|s| heatlog::report::game_of(&s))
+                        .filter(|(game, listed)| {
+                            !listed
+                                && !self
+                                    .settings_base
+                                    .games
+                                    .iter()
+                                    .any(|g| g.eq_ignore_ascii_case(game))
+                        })
+                        .map(|(game, _)| game);
                 }
                 worker::Event::RecordingDiscarded => {
                     self.recording = None;
@@ -1111,6 +1155,7 @@ impl App {
                     self.view = None;
                     self.delete_recording(&path, ui.ctx());
                 }
+                view::Action::AddGame(game) => self.add_game(game),
             }
             return;
         }
@@ -1164,6 +1209,14 @@ impl App {
                 Ok(mut loaded) => {
                     loaded.pattern = (loaded.summary.game.as_deref())
                         .and_then(|game| self.recordings.pattern(game));
+                    loaded.offer_game = !loaded.summary.game_listed
+                        && loaded.summary.game.as_deref().is_some_and(|game| {
+                            !self
+                                .settings_base
+                                .games
+                                .iter()
+                                .any(|g| g.eq_ignore_ascii_case(game))
+                        });
                     self.view = Some(Box::new(loaded));
                 }
                 Err(e) => self.error = Some(format!("{e:#}")),
@@ -1212,6 +1265,13 @@ impl App {
                 });
             });
             ui.add_space(theme::GAP);
+        }
+        if let Some(game) = self.game_offer.clone() {
+            match view::game_offer(ui, &game) {
+                Some(true) => self.add_game(game),
+                Some(false) => self.game_offer = None,
+                None => {}
+            }
         }
         for (text, color, is_error) in [
             (self.hint.clone(), p.amber, false),

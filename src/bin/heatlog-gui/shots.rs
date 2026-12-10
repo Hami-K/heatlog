@@ -121,6 +121,15 @@ const SETTINGS_STEPS: &[Step] = &[
     },
 ];
 
+/// A recording with time alt-tabbed out of a game not in Your games:
+/// `--set away`, over a session made for it.
+const AWAY_STEPS: &[Step] = &[Step {
+    file: "away",
+    dark: true,
+    go: Go::Chart("2026-12-07_21-00-00.jsonl", 900.0),
+    settle: 4.0,
+}];
+
 struct Run {
     out: PathBuf,
     steps: &'static [Step],
@@ -150,6 +159,7 @@ pub fn from_args() {
             steps: match value("--set").as_deref() {
                 Some("site") => SITE_STEPS,
                 Some("settings") => SETTINGS_STEPS,
+                Some("away") => AWAY_STEPS,
                 _ => STEPS,
             },
             step: 0,

@@ -42,6 +42,7 @@ pub struct Sensors {
     /// The configured games: the only programs, besides a fullscreen one in
     /// front, whose frames count as FPS.
     games: Vec<String>,
+    front: crate::sensors::focus::FrontWatch,
     caps: Capabilities,
 }
 
@@ -65,6 +66,7 @@ impl Sensors {
             fps: None,
             record_fps: cfg.record_fps,
             games: cfg.games.clone(),
+            front: Default::default(),
             caps: caps.clone(),
         };
         sensors.start_fps();
@@ -195,6 +197,7 @@ impl Sensors {
             power,
         );
         sample.fps = self.fps.as_mut().and_then(|watch| watch.take(&self.games));
+        sample.front = self.front.read(&self.games);
         sample
     }
 
@@ -210,6 +213,7 @@ impl Sensors {
             gpu2_name: self.gpu2_info().map(|g| g.name.clone()),
             cpu_temp_source: self.cpu_temp_source().map(str::to_string),
             game,
+            tracks_front: true,
         }
     }
 }

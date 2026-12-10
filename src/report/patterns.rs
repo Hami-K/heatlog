@@ -8,7 +8,6 @@ use chrono::{DateTime, Local};
 
 use super::slowdowns::{Slowdown, Source};
 use super::Summary;
-use crate::session::Session;
 
 /// The last this many sessions of a game are looked at.
 pub const LOOK_AT: usize = 5;
@@ -57,9 +56,9 @@ impl Visit {
 }
 
 /// The recording as a visit, when it was of a game.
-pub fn visit_of(session: &Session, summary: &Summary, slowdowns: &[Slowdown]) -> Option<Visit> {
+pub fn visit_of(summary: &Summary, slowdowns: &[Slowdown]) -> Option<Visit> {
     Some(Visit::new(
-        session.meta.game.clone()?,
+        summary.game.clone()?,
         summary.started,
         summary.duration_secs,
         super::verdict(summary).0 != "na",
@@ -73,13 +72,13 @@ pub fn visits_in(dir: &Path) -> Vec<Visit> {
     let files = crate::session::list_files(dir).unwrap_or_default();
     files
         .iter()
-        // Peek first: desktop sessions are skipped without a full read.
-        .filter(|f| crate::session::peek(f).is_ok_and(|p| p.meta.game.is_some()))
+        // Read in full: a manual recording's game is only known from
+        // what was in front.
         .filter_map(|f| {
             let session = crate::session::read(f).ok()?;
             let summary = super::analyze(&session).ok()?;
             let slowdowns = super::slowdowns::find(&session, &summary);
-            visit_of(&session, &summary, &slowdowns)
+            visit_of(&summary, &slowdowns)
         })
         .collect()
 }

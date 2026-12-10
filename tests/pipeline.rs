@@ -34,7 +34,7 @@ fn visits() -> Vec<patterns::Visit> {
         .filter_map(|name| {
             let s = session::read(&fixture(name)).unwrap();
             let summary = report::analyze(&s).unwrap();
-            patterns::visit_of(&s, &summary, &slowdowns::find(&s, &summary))
+            patterns::visit_of(&summary, &slowdowns::find(&s, &summary))
         })
         .collect()
 }
@@ -205,7 +205,7 @@ fn a_nonsense_session_never_crashes_the_reports() {
                 let _ = html::render(&s, &summary, None);
                 let found = slowdowns::find(&s, &summary);
                 let _ = causes::causes(&s, &summary);
-                let _ = patterns::visit_of(&s, &summary, &found);
+                let _ = patterns::visit_of(&summary, &found);
             }
         }));
         assert!(run.is_ok(), "mutation {i} crashed the report");

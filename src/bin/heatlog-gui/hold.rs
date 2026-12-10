@@ -100,6 +100,7 @@ mod tests {
             top_procs: Vec::new(),
             power: None,
             fps: None,
+            front: None,
         }
     }
 

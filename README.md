@@ -72,8 +72,12 @@ an RTX 4060), so every feature shows at once. The Overview is live.
 
 1. Open heatlog. The Overview shows what it can read on this machine, and a
    **Sources** row says where each reading comes from.
-2. Press **Start recording** (or Ctrl+R) before a game, or add the game in
-   Settings and turn on **Auto-record** so it starts and stops by itself.
+2. Press **Start recording** (or Ctrl+R) before a game, or add the game to
+   **Your games** in Settings and turn on **Auto-record** so it starts and
+   stops by itself. Either way the recording is named after the game, and
+   time you spend alt-tabbed out of it is greyed on the timeline and left
+   out of the frame rate and the slowdowns. A game not in the list is
+   recognised by filling the screen, and heatlog asks before adding it.
 3. Open the recording under **Recordings** afterwards: the verdict, the
    timeline with each slowdown marked, and what may have caused each one.
    **Compare** puts two recordings side by side, e.g. before and after a

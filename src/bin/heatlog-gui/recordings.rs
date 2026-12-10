@@ -32,6 +32,9 @@ pub struct RowExtra {
     pub avg_fps: Option<f64>,
     /// The session as a per-game pattern sees it, when it was of a game.
     pub visit: Option<patterns::Visit>,
+    /// The game, worked out from what was in front: a manual recording's
+    /// header does not name one.
+    pub game: Option<String>,
 }
 
 pub struct Row {
@@ -103,6 +106,7 @@ impl Recordings {
                         gpu_throttle_known: true,
                         avg_fps: None,
                         visit: None,
+                        game: None,
                     });
                 if tx.send((i, extra)).is_err() {
                     return;
@@ -131,6 +135,10 @@ impl Recordings {
         if let Some(rx) = &self.rx {
             while let Ok((i, extra)) = rx.try_recv() {
                 if let Some(row) = self.rows.get_mut(i) {
+                    if row.game.is_none() && extra.game.is_some() {
+                        row.game = extra.game.clone();
+                        row.title = names::session_title(row.game.as_deref());
+                    }
                     row.extra = Some(extra);
                 }
             }
@@ -174,7 +182,8 @@ fn analyze(s: &session::Session) -> Option<RowExtra> {
             .collect(),
         gpu_throttle_known: summary.gpu.as_ref().is_none_or(|g| g.throttle.is_some()),
         avg_fps: summary.fps.as_ref().map(|f| f.avg_fps),
-        visit: patterns::visit_of(s, &summary, &found),
+        visit: patterns::visit_of(&summary, &found),
+        game: summary.game.clone(),
     })
 }
 
@@ -762,6 +771,7 @@ mod tests {
             gpu_throttle_known: known,
             avg_fps: None,
             visit: None,
+            game: None,
         }
     }
 

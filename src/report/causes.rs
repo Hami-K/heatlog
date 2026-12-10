@@ -386,6 +386,7 @@ mod tests {
             }],
             power: None,
             fps: None,
+            front: None,
             top_procs: procs
                 .iter()
                 .map(|(name, cpu_pct)| ProcSample {
@@ -420,6 +421,7 @@ mod tests {
                 gpu2_name: None,
                 cpu_temp_source: Some("test".into()),
                 game: Some("Game.exe".into()),
+                tracks_front: false,
             },
             samples,
         }

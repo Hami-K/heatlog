@@ -11,8 +11,10 @@ asks whether to save or discard them:
 - `interval_secs` - seconds between samples (default 1)
 - `sessions_dir` - where sessions are stored; defaults to
   `%APPDATA%\heatlog\sessions`
-- `games` - process names for auto-record (find the exact name in Task
-  Manager's Details tab while the game is running)
+- `games` - **Your games**: process names for auto-record, which also name
+  every recording and tell heatlog when you have alt-tabbed out of the game
+  (find the exact name in Task Manager's Details tab while the game is
+  running)
 - `lhm_url` - LibreHardwareMonitor web server endpoint
 - `temp_source` - where the CPU temperature comes from: `auto`, or one of
   `pawnio`, `librehardwaremonitor`, `hwinfo` to use only that one

@@ -901,11 +901,13 @@ pub fn settings(ui: &mut egui::Ui, app: &mut App) -> Option<Nav> {
 
     {
         card(ui, |ui| {
-            ui.label(RichText::new("Auto-record these games").font(font::semibold(16.0)));
+            ui.label(RichText::new("Your games").font(font::semibold(16.0)));
             ui.label(
                 RichText::new(
-                    "Find a game's process name in Task Manager (Details tab, Name column) \
-                     while it is running.",
+                    "Auto-record starts when one of these opens. Every recording, manual \
+                     ones too, is named after the game and leaves out the time you alt-tab \
+                     away from it. Find a game's process name in Task Manager (Details tab, \
+                     Name column) while it is running.",
                 )
                 .weak()
                 .small(),

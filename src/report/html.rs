@@ -347,6 +347,15 @@ fn chart_svg(c: &ChartData, duration: f64) -> String {
             y(hot) - 4.0,
         );
     }
+    for &(start, end) in &c.away {
+        let _ = write!(
+            svg,
+            "<rect class=\"band-away\" x=\"{:.1}\" y=\"{MARGIN_T}\" \
+             width=\"{:.1}\" height=\"{plot_h:.1}\"><title>Not in the game</title></rect>",
+            x(start),
+            (x(end) - x(start)).max(1.0),
+        );
+    }
     for &(start, end) in &c.bands {
         let _ = write!(
             svg,
@@ -444,13 +453,13 @@ fn ticks(lo: f64, hi: f64, target: usize) -> Vec<f64> {
 
 const CSS: &str = "\
 :root{color-scheme:light dark;--bg:#ffffff;--ink:#1f2937;--muted:#6b7280;\
---grid:#e5e7eb;--line:#2563eb;--band-gpu:rgba(220,38,38,.16);--band-cpu:rgba(217,119,6,.16);\
+--grid:#e5e7eb;--line:#2563eb;--band-gpu:rgba(220,38,38,.16);--band-cpu:rgba(217,119,6,.16);--band-away:rgba(107,114,128,.14);\
 --band-hot:rgba(220,38,38,.07);\
 --good-bg:rgba(22,163,74,.12);--good-bd:#16a34a;--warn-bg:rgba(217,119,6,.12);\
 --warn-bd:#b45309;--bad-bg:rgba(220,38,38,.12);--bad-bd:#dc2626;\
 --na-bg:rgba(107,114,128,.10)}\
 @media (prefers-color-scheme:dark){:root{--bg:#111827;--ink:#e5e7eb;--muted:#9ca3af;\
---grid:#374151;--line:#60a5fa;--band-gpu:rgba(248,113,113,.22);--band-cpu:rgba(251,191,36,.20);\
+--grid:#374151;--line:#60a5fa;--band-gpu:rgba(248,113,113,.22);--band-cpu:rgba(251,191,36,.20);--band-away:rgba(156,163,175,.14);\
 --band-hot:rgba(248,113,113,.10);\
 --good-bg:rgba(74,222,128,.12);--good-bd:#4ade80;--warn-bg:rgba(251,191,36,.12);\
 --warn-bd:#fbbf24;--bad-bg:rgba(248,113,113,.14);--bad-bd:#f87171;\
@@ -476,7 +485,7 @@ svg{width:100%;height:auto;display:block}\
 svg text{fill:var(--muted);font-size:11px}\
 .grid{stroke:var(--grid);stroke-width:1}\
 .series{stroke:var(--line);stroke-width:2;fill:none;stroke-linejoin:round}\
-.band-gpu{fill:var(--band-gpu)}.band-cpu{fill:var(--band-cpu)}.band-hot{fill:var(--band-hot)}\
+.band-gpu{fill:var(--band-gpu)}.band-cpu{fill:var(--band-cpu)}.band-away{fill:var(--band-away)}.band-hot{fill:var(--band-hot)}\
 #tip{position:fixed;background:var(--bg);border:1px solid var(--grid);\
 padding:2px 8px;border-radius:4px;font-size:12px;pointer-events:none;\
 font-variant-numeric:tabular-nums}\
