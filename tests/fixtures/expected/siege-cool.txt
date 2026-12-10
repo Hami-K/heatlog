@@ -1,0 +1,27 @@
+verdict [good] Your laptop stayed cool — no throttling detected.
+pattern Some("In 3 of your last 4 Rainbow Six sessions the GPU slowed down after about 3 minutes.")
+
+Session <started>  (RainbowSix.exe)
+Duration 6:00  (360 samples @ 1s)
+FPS  190 average, 154 1% low, 0 stutter(s)  (RainbowSix.exe)
+
+GPU  Test GPU
+  Temperature  avg 76 °C, peak 78 °C at 2:12
+  Core clock   avg 2460 MHz, peak 2460 MHz at 0:00
+  Utilisation  avg 97 %, peak 97 % at 0:00
+  Power draw   avg 98.0 W, peak 98.0 W at 0:00
+  Memory used  avg 6200 MiB, peak 6200 MiB at 0:00
+  Throttling none
+
+CPU  Test CPU
+  Usage        avg 34 %, peak 34 % at 0:00
+  Fastest core avg 4679 MHz, peak 4700 MHz at 0:15
+  Temperature  avg 83 °C, peak 86 °C at 5:19
+               (source: PawnIO)
+  Clock drops under load (heuristic): not enough high-load samples
+
+POWER
+  Source       plugged in
+  Windows mode Best performance
+
+RAM  peak 17800 MiB

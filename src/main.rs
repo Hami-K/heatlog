@@ -99,11 +99,14 @@ fn main() -> Result<()> {
                         .spawn()?;
                 }
             } else {
-                report::print(&summary);
+                print!("{}", report::text(&summary));
                 if let Some(pattern) = &pattern {
                     println!("\n{pattern}");
                 }
-                report::print_causes(&report::causes::causes(&session, &summary));
+                print!(
+                    "{}",
+                    report::causes_text(&report::causes::causes(&session, &summary))
+                );
             }
             Ok(())
         }

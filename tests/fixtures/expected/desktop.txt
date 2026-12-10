@@ -1,0 +1,22 @@
+verdict [na] Not enough load to check for slowdowns — record during a game for a real result.
+pattern None
+
+Session <started>
+Duration 0:25  (25 samples @ 1s)
+
+GPU  NVIDIA GeForce RTX 4060 Laptop GPU
+  Temperature  avg 40 °C, peak 41 °C at 0:24
+  Core clock   avg 1890 MHz, peak 1890 MHz at 0:00
+  Utilisation  avg 8 %, peak 34 % at 0:24
+  Power draw   avg 13.2 W, peak 16.2 W at 0:06
+  Memory used  avg 1899 MiB, peak 2100 MiB at 0:21
+  Throttling none
+
+CPU  13th Gen Intel(R) Core(TM) i7-13700HX
+  Usage        avg 5 %, peak 12 % at 0:20
+  Fastest core avg 5085 MHz, peak 5271 MHz at 0:21
+  Temperature  avg 46 °C, peak 60 °C at 0:17
+               (source: LibreHardwareMonitor)
+  Clock drops under load (heuristic): not enough high-load samples
+
+RAM  peak 11386 MiB

@@ -130,7 +130,7 @@ fn median(mut v: Vec<u64>) -> u64 {
 }
 
 /// "about 20 minutes", rounded the way a person would say it.
-fn about(secs: u64) -> String {
+pub fn about(secs: u64) -> String {
     let min = (secs + 30) / 60;
     match min {
         0 | 1 => "about a minute".to_string(),

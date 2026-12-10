@@ -154,6 +154,8 @@ pub struct Throttle {
     pub reason: String,
     pub seconds: u64,
     pub episodes: usize,
+    /// When the first episode began, in seconds from the start.
+    pub first_at_secs: u64,
     pub longest_at_secs: u64,
 }
 
@@ -286,6 +288,7 @@ fn analyze_gpu(samples: &[Sample], offsets: &[u64], interval: u64) -> Option<Gpu
                     reason: reason.clone(),
                     seconds: flags.iter().filter(|f| **f).count() as u64 * interval,
                     episodes: runs.len(),
+                    first_at_secs: gpu[runs[0].0].0,
                     longest_at_secs: gpu[longest.0].0,
                 })
             })
@@ -431,19 +434,14 @@ pub fn verdict(s: &Summary) -> (&'static str, String) {
 /// that sets the headline apart from the explanation.
 pub fn verdict_lines(s: &Summary) -> (&'static str, Vec<String>) {
     let (mut thermal, mut other) = (0usize, 0usize);
-    let mut thermal_at = None;
-    let mut thermal_most_secs = 0;
+    let mut thermal_at: Option<u64> = None;
     if let Some(gpu) = &s.gpu {
         for t in gpu.throttle.iter().flatten() {
             if t.reason.contains("thermal") || t.reason.contains("slowdown") {
                 thermal += t.episodes;
-                // "mostly around minute X" should come from the thermal
-                // reason with the most throttle time, not the one that
-                // happens to sort last.
-                if t.seconds >= thermal_most_secs {
-                    thermal_most_secs = t.seconds;
-                    thermal_at = Some(t.longest_at_secs);
-                }
+                // When it started: the moment a game's pattern counts
+                // from, so the headline and the pattern never disagree.
+                thermal_at = Some(thermal_at.map_or(t.first_at_secs, |at| at.min(t.first_at_secs)));
             } else {
                 other += t.episodes;
             }
@@ -477,9 +475,9 @@ pub fn verdict_lines(s: &Summary) -> (&'static str, Vec<String>) {
         let when = thermal_at
             .map(|t| {
                 if s.duration_secs >= 120 {
-                    format!(", mostly around minute {}", t / 60)
+                    format!(", first after {}", patterns::about(t))
                 } else {
-                    format!(", around {}", fmt_time(t))
+                    format!(", first at {}", fmt_time(t))
                 }
             })
             .unwrap_or_default();
@@ -606,8 +604,19 @@ fn episodes(flags: &[bool]) -> Vec<(usize, usize)> {
     runs
 }
 
-pub fn print(s: &Summary) {
-    println!(
+/// Appends one formatted line to a report being built.
+macro_rules! outln {
+    ($out:expr, $($arg:tt)*) => {{
+        $out.push_str(&format!($($arg)*));
+        $out.push('\n');
+    }};
+}
+
+/// The text report, as `heatlog report` prints it.
+pub fn text(s: &Summary) -> String {
+    let mut out = String::new();
+    outln!(
+        out,
         "Session {}{}",
         s.started.format("%Y-%m-%d %H:%M:%S"),
         s.game
@@ -615,7 +624,8 @@ pub fn print(s: &Summary) {
             .map(|g| format!("  ({g})"))
             .unwrap_or_default()
     );
-    println!(
+    outln!(
+        out,
         "Duration {}  ({} samples @ {}s)",
         fmt_time(s.duration_secs),
         s.sample_count,
@@ -623,40 +633,45 @@ pub fn print(s: &Summary) {
     );
 
     if let Some(fps) = &s.fps {
-        println!(
+        outln!(
+            out,
             "FPS  {:.0} average, {:.0} 1% low, {} stutter(s)  ({})",
-            fps.avg_fps, fps.low1_fps, fps.stutters, fps.app
+            fps.avg_fps,
+            fps.low1_fps,
+            fps.stutters,
+            fps.app
         );
     }
 
-    println!();
+    out.push('\n');
     match (&s.gpu, &s.gpu_name) {
         (Some(gpu), name) => {
             let via = match s.gpu_source.as_deref() {
                 Some("Windows") => "  (via Windows)",
                 _ => "",
             };
-            println!("GPU  {}{via}", name.as_deref().unwrap_or("unknown"));
+            outln!(out, "GPU  {}{via}", name.as_deref().unwrap_or("unknown"));
             // Only what this GPU could report: a figure it cannot give is
             // left out rather than printed as zero.
             if let Some(temp) = &gpu.temp_c {
-                print_series("Temperature", temp, "°C", 0);
+                print_series(&mut out, "Temperature", temp, "°C", 0);
             }
             if let Some(clock) = &gpu.core_mhz {
-                print_series("Core clock", clock, "MHz", 0);
+                print_series(&mut out, "Core clock", clock, "MHz", 0);
             }
-            print_series("Utilisation", &gpu.util_pct, "%", 0);
+            print_series(&mut out, "Utilisation", &gpu.util_pct, "%", 0);
             if let Some(power) = &gpu.power_w {
-                print_series("Power draw", power, "W", 1);
+                print_series(&mut out, "Power draw", power, "W", 1);
             }
-            print_series("Memory used", &gpu.mem_used_mib, "MiB", 0);
+            print_series(&mut out, "Memory used", &gpu.mem_used_mib, "MiB", 0);
             match &gpu.throttle {
-                None => println!("  Throttling not reported by this GPU"),
-                Some(reasons) if reasons.is_empty() => println!("  Throttling none"),
+                None => outln!(out, "  Throttling not reported by this GPU"),
+                Some(reasons) if reasons.is_empty() => outln!(out, "  Throttling none"),
                 Some(reasons) => {
-                    println!("  Throttling");
+                    outln!(out, "  Throttling");
                     for t in reasons {
-                        println!(
+                        outln!(
+                            out,
                             "    {}: {} episode(s), {} total, longest at {}",
                             t.reason,
                             t.episodes,
@@ -667,73 +682,86 @@ pub fn print(s: &Summary) {
                 }
             }
         }
-        _ => println!("GPU  not recorded"),
+        _ => outln!(out, "GPU  not recorded"),
     }
 
     if let Some(second) = &s.gpu2 {
-        println!();
-        println!(
+        out.push('\n');
+        outln!(
+            out,
             "Second GPU  {}",
             second.name.as_deref().unwrap_or("unknown")
         );
-        print_series("Utilisation", &second.util_pct, "%", 0);
-        print_series("Memory used", &second.mem_used_mib, "MiB", 0);
+        print_series(&mut out, "Utilisation", &second.util_pct, "%", 0);
+        print_series(&mut out, "Memory used", &second.mem_used_mib, "MiB", 0);
     }
 
-    println!();
-    println!("CPU  {}", s.cpu_name);
-    print_series("Usage", &s.cpu.usage_pct, "%", 0);
-    print_series("Fastest core", &s.cpu.max_core_mhz, "MHz", 0);
+    out.push('\n');
+    outln!(out, "CPU  {}", s.cpu_name);
+    print_series(&mut out, "Usage", &s.cpu.usage_pct, "%", 0);
+    print_series(&mut out, "Fastest core", &s.cpu.max_core_mhz, "MHz", 0);
     match &s.cpu_temp {
         Some(temp) => {
-            print_series("Temperature", temp, "°C", 0);
+            print_series(&mut out, "Temperature", temp, "°C", 0);
             if let Some(source) = &s.cpu_temp_source {
-                println!("               (source: {source})");
+                outln!(out, "               (source: {source})");
             }
         }
-        None => println!("  Temperature  not recorded"),
+        None => outln!(out, "  Temperature  not recorded"),
     }
     match &s.cpu.throttle {
         Some(t) if t.episodes > 0 => {
-            println!(
+            outln!(
+                out,
                 "  Clock drops under load (heuristic): {} episode(s), {} total, longest at {}",
                 t.episodes,
                 fmt_time(t.seconds),
                 fmt_time(t.longest_at_secs)
             );
-            println!(
+            outln!(
+                out,
                 "    (fastest core below {:.0}% of the {}-MHz loaded baseline while usage > {:.0}%;",
                 DROP_RATIO * 100.0,
                 t.baseline_mhz,
                 LOAD_PCT
             );
-            println!(
+            outln!(
+                out,
                 "     Windows exposes no direct CPU throttle signal, so treat as an estimate)"
             );
         }
-        Some(_) => println!("  Clock drops under load (heuristic): none detected"),
-        None => println!("  Clock drops under load (heuristic): not enough high-load samples"),
+        Some(_) => outln!(out, "  Clock drops under load (heuristic): none detected"),
+        None => outln!(
+            out,
+            "  Clock drops under load (heuristic): not enough high-load samples"
+        ),
     }
 
     if let Some(fan) = &s.fan_rpm {
-        println!();
-        println!("FANS");
-        print_series("Speed", fan, "rpm", 0);
+        out.push('\n');
+        outln!(out, "FANS");
+        print_series(&mut out, "Speed", fan, "rpm", 0);
         match s.cooling {
             Cooling::AtLimit => {
-                println!("  Fans were at full speed while the GPU throttled: cooling limit.")
+                outln!(
+                    out,
+                    "  Fans were at full speed while the GPU throttled: cooling limit."
+                )
             }
             Cooling::FansHeldBack => {
-                println!("  The GPU throttled while the fans still had room - check the fan curve.")
+                outln!(
+                    out,
+                    "  The GPU throttled while the fans still had room - check the fan curve."
+                )
             }
             Cooling::Unknown => {}
         }
     }
 
     if let Some(power) = &s.power {
-        println!();
-        println!("POWER");
-        println!("  Source       {}", power_source_line(power));
+        out.push('\n');
+        outln!(out, "POWER");
+        outln!(out, "  Source       {}", power_source_line(power));
         if let Some(mode) = power.mode() {
             let changes: Vec<String> = power
                 .mode_changes
@@ -741,14 +769,15 @@ pub fn print(s: &Summary) {
                 .map(|(at, mode)| format!("{mode} at {}", fmt_time(*at)))
                 .collect();
             match changes.is_empty() {
-                true => println!("  Windows mode {mode}"),
-                false => println!("  Windows mode {mode}, then {}", changes.join(", ")),
+                true => outln!(out, "  Windows mode {mode}"),
+                false => outln!(out, "  Windows mode {mode}, then {}", changes.join(", ")),
             }
         }
     }
 
-    println!();
-    println!("RAM  peak {} MiB", s.ram_peak_mib);
+    out.push('\n');
+    outln!(out, "RAM  peak {} MiB", s.ram_peak_mib);
+    out
 }
 
 /// "mains", "battery", or the mixture with the moment it changed.
@@ -779,22 +808,25 @@ pub fn power_source_line(power: &PowerSummary) -> String {
     )
 }
 
-/// Prints what might explain the session's slow moments. Always labelled:
+/// What might explain the session's slow moments, as text. Always labelled:
 /// these are suggestions, not findings.
-pub fn print_causes(found: &[causes::Cause]) {
+pub fn causes_text(found: &[causes::Cause]) -> String {
+    let mut out = String::new();
     if found.is_empty() {
-        return;
+        return out;
     }
-    println!();
-    println!("POSSIBLE CAUSES (suggestions, not certainties)");
+    out.push('\n');
+    outln!(out, "POSSIBLE CAUSES (suggestions, not certainties)");
     for cause in found {
-        println!("  {}", cause.headline);
-        println!("    {}", cause.detail);
+        outln!(out, "  {}", cause.headline);
+        outln!(out, "    {}", cause.detail);
     }
+    out
 }
 
-fn print_series(label: &str, series: &Series, unit: &str, decimals: usize) {
-    println!(
+fn print_series(out: &mut String, label: &str, series: &Series, unit: &str, decimals: usize) {
+    outln!(
+        *out,
         "  {label:<12} avg {avg:.decimals$} {unit}, peak {peak:.decimals$} {unit} at {at}",
         avg = series.avg,
         peak = series.peak,
@@ -1035,7 +1067,7 @@ mod tests {
     }
 
     #[test]
-    fn verdict_moment_follows_dominant_thermal_reason() {
+    fn verdict_names_when_the_slowdowns_started_as_the_pattern_does() {
         let series = |v: f64| Series {
             avg: v,
             peak: v,
@@ -1056,18 +1088,20 @@ mod tests {
                 util_pct: series(95.0),
                 mem_used_mib: series(5000.0),
                 throttle: Some(vec![
-                    // Dominant: 10 minutes of throttle around minute 5.
+                    // Most of the throttle time, but it started later.
                     Throttle {
                         reason: "thermal limit (hardware)".into(),
                         seconds: 600,
                         episodes: 3,
+                        first_at_secs: 290,
                         longest_at_secs: 300,
                     },
-                    // Sorts last alphabetically but is a sideshow.
+                    // Little time, but the first slowdown of the session.
                     Throttle {
                         reason: "thermal limit (software)".into(),
                         seconds: 60,
                         episodes: 1,
+                        first_at_secs: 170,
                         longest_at_secs: 2400,
                     },
                 ]),
@@ -1090,7 +1124,8 @@ mod tests {
         };
         let (class, text) = verdict(&summary);
         assert_eq!(class, "bad");
-        assert!(text.contains("minute 5"), "{text}");
+        // Rounded the way the pattern rounds: 170 s is "about 3 minutes".
+        assert!(text.contains("first after about 3 minutes"), "{text}");
     }
 
     #[test]

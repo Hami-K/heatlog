@@ -1,0 +1,37 @@
+verdict [bad] Your GPU slowed itself down 3 time(s) to avoid overheating, first after about 3 minutes.
+slowdown 170..200 (30 s) Gpu "thermal limit (software)" power_limited=false worst_at=170
+slowdown 250..290 (40 s) Gpu "thermal limit (software)" power_limited=false worst_at=250
+slowdown 340..360 (20 s) Gpu "thermal limit (software)" power_limited=false worst_at=340
+pattern Some("In 3 of your last 4 Rainbow Six sessions the GPU slowed down after about 3 minutes.")
+
+Session <started>  (RainbowSix.exe)
+Duration 6:00  (360 samples @ 1s)
+FPS  178 average, 118 1% low, 0 stutter(s)  (RainbowSix.exe)
+
+GPU  Test GPU
+  Temperature  avg 85 °C, peak 89 °C at 3:07
+  Core clock   avg 2355 MHz, peak 2460 MHz at 0:00
+  Utilisation  avg 97 %, peak 97 % at 0:00
+  Power draw   avg 94.0 W, peak 98.0 W at 0:00
+  Memory used  avg 6200 MiB, peak 6200 MiB at 0:00
+  Throttling
+    thermal limit (software): 3 episode(s), 1:30 total, longest at 4:10
+
+CPU  Test CPU
+  Usage        avg 34 %, peak 34 % at 0:00
+  Fastest core avg 4678 MHz, peak 4700 MHz at 0:01
+  Temperature  avg 83 °C, peak 86 °C at 3:33
+               (source: PawnIO)
+  Clock drops under load (heuristic): not enough high-load samples
+
+POWER
+  Source       plugged in
+  Windows mode Best performance
+
+RAM  peak 17800 MiB
+
+POSSIBLE CAUSES (suggestions, not certainties)
+  Heat
+    The graphics chip reached its temperature limit and slowed down to protect itself, for 1:30 in total. Peak 89 °C.
+  Microsoft Defender
+    Microsoft Defender (MsMpEng.exe) was using about 14% of the processor during the slow moments. Defender was scanning files, which uses the processor and the disk heavily. A scheduled scan can be moved to a time you are not playing.

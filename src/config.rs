@@ -233,6 +233,40 @@ something_from_the_future = \"yes\"
     }
 
     #[test]
+    fn an_old_config_keeps_its_values_and_gains_every_newer_setting() {
+        // What v0.2.0 wrote: four settings, none of the later ones.
+        let old = r#"
+interval_secs = 2
+sessions_dir = 'D:\heatlog-sessions'
+games = ["RainbowSix.exe"]
+lhm_url = "http://localhost:9000/data.json"
+"#;
+        let cfg: Config = toml::from_str(old).unwrap();
+        assert_eq!(cfg.interval_secs, 2);
+        assert_eq!(
+            cfg.sessions_dir.as_deref(),
+            Some(std::path::Path::new(r"D:\heatlog-sessions"))
+        );
+        assert_eq!(cfg.games, ["RainbowSix.exe"]);
+        assert_eq!(cfg.lhm_url, "http://localhost:9000/data.json");
+        let new = Config::default();
+        assert_eq!(cfg.check_updates, new.check_updates);
+        assert_eq!(cfg.delete_after_days, new.delete_after_days);
+        assert_eq!(cfg.record_processes, new.record_processes);
+        assert_eq!(cfg.temp_source, new.temp_source);
+        assert!(cfg.pawnio_safety_check, "the safety check must default on");
+        assert!(!cfg.pawnio_if_heatlog_unmaintained);
+        assert_eq!(cfg.theme, "system");
+        assert!(cfg.record_fps && cfg.heat_alerts);
+        // Saving writes the new settings out, and reading that back agrees.
+        let back: Config = toml::from_str(&toml::to_string_pretty(&cfg).unwrap()).unwrap();
+        assert_eq!(back.games, cfg.games);
+        assert!(toml::to_string_pretty(&cfg)
+            .unwrap()
+            .contains("heat_alerts = true"));
+    }
+
+    #[test]
     fn the_default_template_parses() {
         let cfg: Config = toml::from_str(DEFAULT_TEMPLATE).unwrap();
         assert_eq!(cfg.interval_secs, 1);
