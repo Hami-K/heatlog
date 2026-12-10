@@ -1760,7 +1760,7 @@ dependencies = [
 
 [[package]]
 name = "heatlog"
-version = "0.5.2-beta.2"
+version = "0.5.2"
 dependencies = [
  "anyhow",
  "chrono",
