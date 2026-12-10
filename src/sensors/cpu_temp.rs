@@ -4,7 +4,7 @@ use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sysinfo::{ProcessesToUpdate, System};
@@ -436,8 +436,7 @@ fn http_get(url: &str) -> Result<String> {
     stream.set_write_timeout(Some(Duration::from_secs(2)))?;
     write!(stream, "GET {path} HTTP/1.0\r\nHost: {host}\r\n\r\n")?;
 
-    let mut response = String::new();
-    stream.read_to_string(&mut response)?;
+    let response = read_reply(&mut stream, Duration::from_secs(3))?;
     let (header, body) = response
         .split_once("\r\n\r\n")
         .context("malformed HTTP response")?;
@@ -446,4 +445,62 @@ fn http_get(url: &str) -> Result<String> {
         bail!("unexpected HTTP status: {status}");
     }
     Ok(body.to_string())
+}
+
+/// LibreHardwareMonitor's whole reply is a few hundred kilobytes. Whatever
+/// answers on that port need not be it, so a reply that runs past this, or
+/// trickles in past `within`, is given up on rather than holding up
+/// sampling or filling memory.
+const MAX_REPLY: usize = 8 << 20;
+
+fn read_reply(stream: &mut impl Read, within: Duration) -> Result<String> {
+    let deadline = std::time::Instant::now() + within;
+    let mut reply = Vec::new();
+    let mut chunk = [0u8; 16 * 1024];
+    loop {
+        let read = stream.read(&mut chunk)?;
+        if read == 0 {
+            break;
+        }
+        reply.extend_from_slice(&chunk[..read]);
+        ensure!(reply.len() <= MAX_REPLY, "the sensor reply is too large");
+        ensure!(
+            std::time::Instant::now() < deadline,
+            "the sensor reply took too long"
+        );
+    }
+    String::from_utf8(reply).context("the sensor reply is not text")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Something else answering on LibreHardwareMonitor's port.
+    struct Endless;
+    impl Read for Endless {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            buf.fill(b'x');
+            Ok(buf.len())
+        }
+    }
+
+    struct Trickle;
+    impl Read for Trickle {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            std::thread::sleep(Duration::from_millis(20));
+            buf[0] = b'x';
+            Ok(1)
+        }
+    }
+
+    #[test]
+    fn a_sensor_reply_that_never_ends_is_given_up_on() {
+        let reply = b"HTTP/1.0 200 OK\r\n\r\n{}".as_slice();
+        assert!(read_reply(&mut { reply }, Duration::from_secs(1)).is_ok());
+        assert!(read_reply(&mut Endless, Duration::from_secs(60)).is_err());
+        let started = std::time::Instant::now();
+        assert!(read_reply(&mut Trickle, Duration::from_millis(200)).is_err());
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
 }
