@@ -143,3 +143,20 @@ fn the_fixtures_tell_the_story_they_were_made_for() {
         "{hot}"
     );
 }
+
+/// A session file can come from anyone - shared to ask "why does my game
+/// stutter?" - and the exported report runs script, so nothing a session
+/// names may turn into markup.
+#[test]
+fn a_hostile_session_cannot_put_markup_in_the_exported_report() {
+    let evil = "<img src=x onerror=alert(1)>";
+    let mut s = session::read(&fixture("siege-hot-1")).unwrap();
+    s.meta.cpu_name = evil.into();
+    s.meta.gpu_name = Some(evil.into());
+    s.meta.cpu_temp_source = Some(evil.into());
+    s.meta.game = Some(evil.into());
+    let summary = report::analyze(&s).unwrap();
+    let page = html::render(&s, &summary, Some(evil)).unwrap();
+    assert!(!page.contains("<img"), "{page}");
+    assert!(page.contains("&lt;img src=x onerror=alert(1)&gt;"));
+}

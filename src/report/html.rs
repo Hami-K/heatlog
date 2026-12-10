@@ -29,7 +29,7 @@ pub fn render(session: &Session, summary: &Summary, pattern: Option<&str>) -> Re
             chart.title,
             chart.unit,
             chart_svg(&chart, duration),
-            chart.explain,
+            esc(&chart.explain),
         )?;
     }
 
@@ -53,8 +53,10 @@ pub fn render(session: &Session, summary: &Summary, pattern: Option<&str>) -> Re
          {JS}</body></html>\n",
         started = summary.started.format("%Y-%m-%d %H:%M"),
         meta = meta_line(summary),
-        // Game names are file names, which cannot hold < or >.
-        pattern = pattern.map_or(String::new(), |p| format!("<p class=\"pattern\">{p}</p>\n")),
+        pattern = pattern.map_or(String::new(), |p| format!(
+            "<p class=\"pattern\">{}</p>\n",
+            esc(p)
+        )),
         headline = headline(summary),
         causes = causes_html(&report::causes::causes(session, summary)),
         technical = technical(summary),
@@ -67,7 +69,7 @@ fn meta_line(s: &Summary) -> String {
         s.started.format("%Y-%m-%d %H:%M:%S"),
         s.game
             .as_deref()
-            .map(|g| format!(" &middot; {g}"))
+            .map(|g| format!(" &middot; {}", esc(g)))
             .unwrap_or_default(),
         fmt_time(s.duration_secs),
         s.sample_count,
@@ -87,7 +89,8 @@ fn causes_html(found: &[report::causes::Cause]) -> String {
         let _ = write!(
             out,
             "<li><strong>{}</strong><br>{}</li>",
-            cause.headline, cause.detail
+            esc(&cause.headline),
+            esc(&cause.detail)
         );
     }
     out.push_str("</ul>");
@@ -182,7 +185,7 @@ fn technical(s: &Summary) -> String {
         let _ = write!(
             out,
             "<h2>GPU &mdash; {}</h2><table>{}{}{}{}{}</table>",
-            s.gpu_name.as_deref().unwrap_or("unknown"),
+            esc(s.gpu_name.as_deref().unwrap_or("unknown")),
             optional("Temperature", &gpu.temp_c, "°C"),
             optional("Core clock", &gpu.core_mhz, "MHz"),
             row("Utilisation", &gpu.util_pct, "%"),
@@ -209,7 +212,7 @@ fn technical(s: &Summary) -> String {
                     let _ = write!(
                         out,
                         "<li>{}: {} episode(s), {} total, longest at {}</li>",
-                        t.reason,
+                        esc(&t.reason),
                         t.episodes,
                         fmt_time(t.seconds),
                         fmt_time(t.longest_at_secs)
@@ -226,7 +229,7 @@ fn technical(s: &Summary) -> String {
         let _ = write!(
             out,
             "<h2>Second GPU &mdash; {}</h2><table>{}{}</table>",
-            second.name.as_deref().unwrap_or("unknown"),
+            esc(second.name.as_deref().unwrap_or("unknown")),
             row("Utilisation", &second.util_pct, "%"),
             row("Graphics memory used", &second.mem_used_mib, "MiB"),
         );
@@ -235,7 +238,7 @@ fn technical(s: &Summary) -> String {
     let _ = write!(
         out,
         "<h2>CPU &mdash; {}</h2><table>{}{}",
-        s.cpu_name,
+        esc(&s.cpu_name),
         row("Usage", &s.cpu.usage_pct, "%"),
         row("Fastest core", &s.cpu.max_core_mhz, "MHz"),
     );
@@ -246,7 +249,7 @@ fn technical(s: &Summary) -> String {
             row(
                 &format!(
                     "Temperature ({})",
-                    s.cpu_temp_source.as_deref().unwrap_or("unknown source")
+                    esc(s.cpu_temp_source.as_deref().unwrap_or("unknown source"))
                 ),
                 temp,
                 "°C"
@@ -294,7 +297,7 @@ fn technical(s: &Summary) -> String {
     }
     if let Some(power) = &s.power {
         let mode = match power.mode() {
-            Some(mode) => format!("<tr><th>Windows power mode</th><td>{mode}</td></tr>"),
+            Some(mode) => format!("<tr><th>Windows power mode</th><td>{}</td></tr>", esc(mode)),
             None => String::new(),
         };
         let changes = power
@@ -303,7 +306,7 @@ fn technical(s: &Summary) -> String {
             .map(|(at, mode)| {
                 format!(
                     "<tr><th>Mode changed</th><td>{} at {}</td></tr>",
-                    mode,
+                    esc(mode),
                     report::fmt_time(*at)
                 )
             })
@@ -311,7 +314,7 @@ fn technical(s: &Summary) -> String {
         let _ = write!(
             out,
             "<h2>Power</h2><table><tr><th>Source</th><td>{}</td></tr>{mode}{changes}</table>",
-            report::power_source_line(power)
+            esc(&report::power_source_line(power))
         );
     }
     let _ = write!(out, "<p>RAM peak: {} MiB</p>", s.ram_peak_mib);
@@ -388,6 +391,23 @@ fn chart_svg(c: &ChartData, duration: f64) -> String {
         path.trim_end()
     );
     svg
+}
+
+/// Everything a session file says - names of games, processes, chips - is
+/// escaped: a session can come from anyone, and the report runs script.
+fn esc(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 fn format_tick(v: f64) -> String {
