@@ -1,9 +1,21 @@
 name: CI
 
+# The website, the docs and Markdown cannot change the app: no Rust code
+# or test reads them. assets/ still runs CI, since the app embeds it.
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "site/**"
+      - "docs/**"
+      - "*.md"
+      - ".github/workflows/site.yml"
   pull_request:
+    paths-ignore:
+      - "site/**"
+      - "docs/**"
+      - "*.md"
+      - ".github/workflows/site.yml"
 
 env:
   # Debug symbols are most of a Windows target directory, and the runner
