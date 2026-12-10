@@ -9,8 +9,6 @@
   <p><strong>heatlog records your PC's temperatures, speeds and FPS while you
   game, then tells you in plain words why it slowed down.</strong></p>
 
-  <p><a href="https://hami-k.github.io/heatlog/">hami-k.github.io/heatlog</a></p>
-
   <p>
     <a href="https://github.com/Hami-K/heatlog/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Hami-K/heatlog"></a>
     <a href="https://github.com/Hami-K/heatlog/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/Hami-K/heatlog/total"></a>
@@ -18,6 +16,7 @@
     <img alt="Windows 10 and 11" src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4">
     <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/github/license/Hami-K/heatlog"></a>
   </p>
+  <p><a href="https://hami-k.github.io/heatlog/">hami-k.github.io/heatlog</a></p>
 </div>
 
 ![heatlog's Overview: the CPU at 50 °C with 47 °C of headroom before it slows
