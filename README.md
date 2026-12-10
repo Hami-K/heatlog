@@ -86,6 +86,13 @@ While recording, heatlog sends a Windows notification if the CPU or GPU
 stays at its heat limit for 10 seconds (at most one every 10 minutes; off
 in Settings under **Heat alerts**).
 
+heatlog can also live in the notification area next to the clock: turn on
+**Keep heatlog running in the notification area** in Settings and closing or
+minimising the window keeps it running there, with Open, Start/Stop
+recording and Quit on its icon. Auto-record keeps watching for your games
+meanwhile. **Start heatlog with Windows** starts it there when you sign in,
+with no window. Both are off unless you turn them on.
+
 CPU temperature and FPS need heatlog to run as administrator; Settings can
 restart it that way, and heatlog never elevates on its own. Everything else
 works without it. See [CPU temperature and fans](docs/cpu-temperature.md)
@@ -127,7 +134,8 @@ heatlog update            # check GitHub for a newer version
 - [Possible causes, and your privacy](docs/causes-and-privacy.md)
 - [Configuration and storage](docs/configuration.md)
 - [Updates](docs/updates.md)
-- [Overhead](docs/overhead.md) - what monitoring costs, measured
+- [Overhead](docs/overhead.md) - what monitoring costs, measured: under 1% of
+  one CPU core while the app watches or records, 0.3% from the tray
 - [How it works](docs/how-it-works.md), building from source, and how this was built
 
 heatlog was written with an AI assistant (Claude) doing most of the typing,
