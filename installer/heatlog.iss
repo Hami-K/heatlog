@@ -60,3 +60,9 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 ; otherwise keep showing the old one in shortcuts and jump lists.
 Filename: "{sys}\ie4uinit.exe"; Parameters: "-show"; Flags: runhidden nowait
 Filename: "{app}\heatlog-gui.exe"; Description: "Start heatlog"; Flags: nowait postinstall skipifsilent
+; v0.6.0 (heatlog.exe is the app, heatlog-cli.exe the command line): heatlog
+; 0.5.4 and later install it by running this installer with /SILENT and
+; exiting, so this script must then start heatlog.exe itself (no
+; skipifsilent), remove the old heatlog-gui.exe, and point the shortcuts at
+; heatlog.exe; the app must move its "Start with Windows" and "Always
+; start as administrator" settings over to the new name.

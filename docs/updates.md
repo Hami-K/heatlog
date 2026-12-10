@@ -28,6 +28,15 @@ exactly the same paths under the same names, so taskbar and Start menu pins
 keep working. The release's `heatlog-setup.exe` is only for a first
 install.
 
+v0.6.0 renames heatlog's files: the app becomes `heatlog.exe` and the
+command line `heatlog-cli.exe`. Swapping files by name cannot do that, so
+from v0.5.4 an update to such a release downloads its `heatlog-setup.exe`
+instead, checks it against the same checksum list, and runs it silently;
+heatlog closes while it works. A standalone command line updates itself in
+place, keeping its own name. A standalone copy of the app (not installed
+with `heatlog-setup.exe`) cannot update itself to v0.6.0, because v0.6.0
+comes only with the installer; the update dialog says so.
+
 Those requests are the only time heatlog contacts the internet, and they
 send nothing but the request itself. Turn them off with the "Check GitHub
 for updates on start-up" checkbox in Settings, or `check_updates = false`

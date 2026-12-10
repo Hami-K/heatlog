@@ -1339,7 +1339,15 @@ impl App {
                     }
                     self.install = None;
                 }
-                updater::Action::Restart => self.restart(ctx),
+                updater::Action::Restart => match install.take_setup() {
+                    // A renaming release: its installer replaces the files,
+                    // so this copy only starts it and gets out of the way.
+                    Some(setup) => match setup.run() {
+                        Ok(()) => self.exit(ctx),
+                        Err(e) => self.error = Some(format!("{e:#}")),
+                    },
+                    None => self.restart(ctx),
+                },
             }
             return; // one dialog at a time
         }

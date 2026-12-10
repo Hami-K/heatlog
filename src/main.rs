@@ -141,18 +141,32 @@ fn update() -> Result<()> {
     // next start.
     let cancel = std::sync::atomic::AtomicBool::new(false);
     let mut shown = 0u64;
-    heatlog::update::install_in_place(&available, &cancel, |progress| {
-        match progress {
-            heatlog::update::Progress::Downloading { got, total } => {
-                // One line per megabyte, not per chunk.
-                if got >= shown + (1 << 20) || got == total {
-                    shown = got;
-                    println!("  {} MB of {} MB", got >> 20, total >> 20);
+    let done = heatlog::update::install_in_place(
+        &available,
+        heatlog::update::Role::Cli,
+        &cancel,
+        |progress| {
+            match progress {
+                heatlog::update::Progress::Downloading { got, total } => {
+                    // One line per megabyte, not per chunk.
+                    if got >= shown + (1 << 20) || got == total {
+                        shown = got;
+                        println!("  {} MB of {} MB", got >> 20, total >> 20);
+                    }
                 }
+                heatlog::update::Progress::Installing => println!("Installing..."),
             }
-            heatlog::update::Progress::Installing => println!("Installing..."),
-        }
-    })?;
+        },
+    )?;
+    if let heatlog::update::Done::Setup(setup) = done {
+        // v0.6.0 and later rename heatlog's files: their installer does it.
+        setup.run()?;
+        println!(
+            "The heatlog {} installer is running; it closes heatlog while it works.",
+            available.version
+        );
+        return Ok(());
+    }
     println!(
         "heatlog {} installed. Run it again to use the new version.",
         available.version
