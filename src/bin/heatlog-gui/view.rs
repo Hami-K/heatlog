@@ -591,6 +591,18 @@ fn timeline(ui: &mut Ui, loaded: &mut Loaded) {
             };
             let x_label = |x: f64| chart::time_label(x, duration);
             let when = |x: f64| fmt_time(x.max(0.0) as u64);
+            if !loaded.away.is_empty() {
+                ui.horizontal(|ui| {
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(14.0, 10.0), egui::Sense::hover());
+                    ui.painter()
+                        .rect_filled(rect, 2.0, p.muted.gamma_multiply(0.28));
+                    ui.label(kit::muted(
+                        ui,
+                        "Grey: alt-tabbed out of the game, not counted in FPS or slowdowns",
+                    ));
+                });
+            }
             let series = vec![chart::Series {
                 points: &chart_view.points,
                 color: p.accent,

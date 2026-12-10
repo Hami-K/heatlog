@@ -351,7 +351,7 @@ fn chart_svg(c: &ChartData, duration: f64) -> String {
         let _ = write!(
             svg,
             "<rect class=\"band-away\" x=\"{:.1}\" y=\"{MARGIN_T}\" \
-             width=\"{:.1}\" height=\"{plot_h:.1}\"><title>Not in the game</title></rect>",
+             width=\"{:.1}\" height=\"{plot_h:.1}\"><title>Alt-tabbed out of the game: not counted</title></rect>",
             x(start),
             (x(end) - x(start)).max(1.0),
         );

@@ -228,7 +228,7 @@ pub fn build(session: &Session, summary: &Summary) -> Vec<ChartData> {
         .filter(|c| !c.points.is_empty())
         .map(|mut c| {
             if !c.away.is_empty() {
-                c.explain += " Grey marks time the game was not in front, left out of the frame rate and slowdowns.";
+                c.explain += " Grey marks time you were alt-tabbed out of the game, left out of the frame rate and slowdowns.";
             }
             c
         })

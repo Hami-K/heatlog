@@ -215,7 +215,7 @@ pub fn game_of(session: &Session) -> Option<(String, bool)> {
 /// sessions that did not record what was in front, or had no game.
 pub fn away_flags(session: &Session) -> Vec<bool> {
     let game = game_of(session).filter(|_| session.meta.tracks_front);
-    session
+    let out: Vec<bool> = session
         .samples
         .iter()
         .map(|s| {
@@ -225,6 +225,12 @@ pub fn away_flags(session: &Session) -> Vec<bool> {
                     .is_some_and(|f| f.app.eq_ignore_ascii_case(game))
             })
         })
+        .collect();
+    // The front is read at the end of a sample but its frames cover the
+    // second before, and a game takes another second to climb back from
+    // its background frame rate: the two samples after a return are out too.
+    (0..out.len())
+        .map(|i| out[i.saturating_sub(2)..=i].iter().any(|a| *a))
         .collect()
 }
 
@@ -619,7 +625,11 @@ pub fn away_line(s: &Summary) -> Option<String> {
         let game = s.game.as_deref().unwrap_or("the game");
         format!(
             "Left out {} while you were alt-tabbed out of {}: the frame rate and slowdowns count only time in the game.",
-            patterns::about(s.away_secs).trim_start_matches("about "),
+            match s.away_secs {
+                1 => "1 second".to_string(),
+                n if n < 60 => format!("{n} seconds"),
+                n => patterns::about(n).trim_start_matches("about ").to_string(),
+            },
             game.strip_suffix(".exe").unwrap_or(game),
         )
     })
@@ -1002,6 +1012,27 @@ mod tests {
         })
     }
 
+    /// Frames are counted over the second before each sample and the game
+    /// climbs back from its background rate: two samples after a return
+    /// still count as away.
+    #[test]
+    fn the_seconds_after_alt_tabbing_back_are_left_out_too() {
+        let mut samples: Vec<Sample> = (0..8).map(|i| sample(i, 70, &[], 20.0, 4000)).collect();
+        for (i, s) in samples.iter_mut().enumerate() {
+            s.front = if i == 3 {
+                None
+            } else {
+                front("Game.exe", true)
+            };
+        }
+        let mut s = session(samples);
+        s.meta.tracks_front = true;
+        assert_eq!(
+            away_flags(&s),
+            [false, false, false, true, true, true, false, false]
+        );
+    }
+
     /// 40 s in a listed game, then 20 s alt-tabbed in which the GPU
     /// reports a thermal slowdown: left out of the verdict, the
     /// slowdowns and the frame rate, and said so.
@@ -1041,7 +1072,9 @@ mod tests {
         assert!(slowdowns::find(&s, &summary).is_empty());
         let (_, lines) = verdict_lines(&summary);
         assert!(
-            lines.iter().any(|l| l.contains("alt-tabbed out of Game")),
+            lines
+                .iter()
+                .any(|l| l.contains("Left out 20 seconds while you were alt-tabbed out of Game")),
             "{lines:?}"
         );
 
