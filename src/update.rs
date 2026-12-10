@@ -17,16 +17,9 @@ const CHECKSUMS: &str = "SHA256SUMS.txt";
 /// replaces whichever of these sit next to the running exe - at the same
 /// path and under the same name, because that is what taskbar and Start
 /// menu pins point at.
-const APP_FILES: [&str; 2] = ["heatlog-gui.exe", "heatlog.exe"];
-/// From v0.6.0 the app is heatlog.exe and the command line heatlog-cli.exe,
-/// and the app comes only with the installer. A release publishing this
-/// file uses those names, so swapping files by name would put the app
-/// where the command line was: such a release is installed by running its
-/// installer instead, which moves the files and shortcuts.
-const RENAMED_CLI: &str = "heatlog-cli.exe";
-const SETUP: &str = "heatlog-setup.exe";
-/// Silent, so the installer asks nothing it asked the first time.
-const SETUP_ARGS: [&str; 3] = ["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART"];
+const APP_FILES: [&str; 2] = [APP, CLI];
+const APP: &str = "heatlog.exe";
+const CLI: &str = "heatlog-cli.exe";
 /// The id Inno Setup registers heatlog under, so an in-app update can
 /// correct the version Windows shows in "Installed apps".
 const UNINSTALL_KEY: &str = concat!(
@@ -65,9 +58,6 @@ pub struct Available {
     pub notes: String,
     /// The checksum list; without it heatlog refuses to install.
     pub checksums_url: Option<String>,
-    /// The release uses v0.6.0's file names, see [`RENAMED_CLI`].
-    pub renamed: bool,
-    pub setup: Option<Asset>,
 }
 
 /// Which of heatlog's programs is updating.
@@ -75,32 +65,6 @@ pub struct Available {
 pub enum Role {
     App,
     Cli,
-}
-
-/// How an update finished.
-pub enum Done {
-    /// The files were replaced; the new version runs from the next start.
-    Replaced,
-    /// The installer is downloaded and checked: [`Setup::run`] it, then exit.
-    Setup(Setup),
-}
-
-/// A downloaded installer, held so nothing can change it before it runs.
-pub struct Setup {
-    path: PathBuf,
-    _held: std::fs::File,
-}
-
-impl Setup {
-    /// Starts the installer. heatlog must exit straight after, so the
-    /// installer can replace its files.
-    pub fn run(self) -> Result<()> {
-        std::process::Command::new(&self.path)
-            .args(SETUP_ARGS)
-            .spawn()
-            .with_context(|| format!("starting {}", self.path.display()))?;
-        Ok(())
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -159,32 +123,20 @@ fn pick(releases: Vec<GhRelease>, include_prereleases: bool, current: &str) -> O
 /// checksum list are there, there is nothing heatlog could install, so it
 /// is not offered yet.
 fn ready(release: &GhRelease) -> bool {
-    let has = |name: &str| release.assets.iter().any(|asset| asset.name == name);
-    match has(RENAMED_CLI) {
-        true => [RENAMED_CLI, SETUP, CHECKSUMS].into_iter().all(has),
-        false => APP_FILES.into_iter().chain([CHECKSUMS]).all(has),
-    }
+    APP_FILES
+        .iter()
+        .chain([&CHECKSUMS])
+        .all(|name| release.assets.iter().any(|asset| asset.name == *name))
 }
 
 fn describe(release: GhRelease) -> Available {
-    let renamed = release.assets.iter().any(|a| a.name == RENAMED_CLI);
-    let files: &[&str] = match renamed {
-        true => &[RENAMED_CLI],
-        false => &APP_FILES,
-    };
     Available {
-        renamed,
-        setup: release
-            .assets
-            .iter()
-            .find(|asset| asset.name == SETUP)
-            .map(asset_of),
         version: release.tag_name.trim_start_matches('v').to_string(),
         prerelease: release.prerelease,
         app_files: release
             .assets
             .iter()
-            .filter(|asset| files.contains(&asset.name.as_str()))
+            .filter(|asset| APP_FILES.contains(&asset.name.as_str()))
             .map(asset_of)
             .collect(),
         checksums_url: release
@@ -218,22 +170,21 @@ pub enum Progress {
 /// which is what keeps taskbar and Start menu pins working.
 ///
 /// Windows cannot overwrite a running exe, so the old one is renamed
-/// aside (heatlog-gui.exe.old) and deleted on the next start. If anything
+/// aside (heatlog.exe.old) and deleted on the next start. If anything
 /// fails, the old files are put back, so heatlog always still launches.
 pub fn install_in_place(
     available: &Available,
     role: Role,
     cancel: &AtomicBool,
     mut progress: impl FnMut(Progress),
-) -> Result<Done> {
+) -> Result<()> {
     let exe = std::env::current_exe().context("finding heatlog's own folder")?;
     let dir = exe.parent().context("heatlog has no parent folder")?;
     let checksums_url = available.checksums_url.as_ref().with_context(|| {
         format!("this release publishes no {CHECKSUMS}, so heatlog will not install it")
     })?;
 
-    let installed = registered_dir().is_some_and(|installed| same_dir(&installed, dir));
-    let plan = plan(available, role, installed, dir, &exe)?;
+    let plan = plan(available, role, dir, &exe);
     let wanted: Vec<&Asset> = plan.iter().map(|(_, asset)| *asset).collect();
     ensure!(
         !wanted.is_empty(),
@@ -273,78 +224,38 @@ pub fn install_in_place(
         .collect();
 
     progress(Progress::Installing);
-    if available.renamed && installed {
-        let (path, body) = downloaded.into_iter().next().context("no installer")?;
-        return Ok(Done::Setup(keep_setup(path, &body)?));
-    }
     replace_files(&downloaded)?;
     set_installed_version(dir, &available.version);
-    Ok(Done::Replaced)
+    Ok(())
 }
 
-/// Which download goes where. A release with the old names replaces the
-/// files of the same name that are here; a portable copy of heatlog-gui.exe
-/// on its own must not grow a CLI it never had. A release with v0.6.0's
-/// names is installed by its installer where heatlog was installed; a
-/// standalone command line takes the new one under its own name, and a
-/// standalone copy of the app is pointed at the installer.
+/// Which download goes where: this program's own build over the running
+/// exe, whatever it is called (a standalone command line that v0.5.4
+/// updated is still named heatlog.exe), and the other program only where
+/// it already sits beside this one under its own name, so a standalone
+/// copy never grows a program it never had.
 fn plan<'a>(
     available: &'a Available,
     role: Role,
-    installed: bool,
     dir: &Path,
     exe: &Path,
-) -> Result<Vec<(PathBuf, &'a Asset)>> {
-    if !available.renamed {
-        return Ok(available
-            .app_files
-            .iter()
-            .filter(|asset| dir.join(&asset.name).is_file())
-            .map(|asset| (dir.join(&asset.name), asset))
-            .collect());
-    }
-    if installed {
-        let setup = available
-            .setup
-            .as_ref()
-            .context("this release has no installer")?;
-        let path = std::env::temp_dir().join(format!("heatlog-setup-{}.exe", available.version));
-        return Ok(vec![(path, setup)]);
-    }
-    match role {
-        Role::Cli => Ok(available
-            .app_files
-            .iter()
-            .filter(|asset| asset.name == RENAMED_CLI)
-            .map(|asset| (exe.to_path_buf(), asset))
-            .collect()),
-        Role::App => bail!(
-            "heatlog {} comes only with its installer: download {SETUP} from \
-             https://github.com/Hami-K/heatlog/releases/latest and run it",
-            available.version
-        ),
-    }
-}
-
-/// Writes the installer and keeps it open so others may read it (Windows
-/// must, to start it) but never write, rename or delete it until it runs:
-/// heatlog may be running as administrator, and the temp folder is the
-/// user's own.
-fn keep_setup(path: PathBuf, body: &[u8]) -> Result<Setup> {
-    use std::io::Write;
-    use std::os::windows::fs::OpenOptionsExt;
-    const FILE_SHARE_READ: u32 = 1;
-    remove_if_present(&path).with_context(|| format!("removing {}", path.display()))?;
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .share_mode(FILE_SHARE_READ)
-        .open(&path)
-        .with_context(|| format!("creating {}", path.display()))?;
-    file.write_all(body)
-        .and_then(|()| file.flush())
-        .with_context(|| format!("writing {}", path.display()))?;
-    Ok(Setup { path, _held: file })
+) -> Vec<(PathBuf, &'a Asset)> {
+    let (own, other) = match role {
+        Role::App => (APP, CLI),
+        Role::Cli => (CLI, APP),
+    };
+    let find = |name: &str| available.app_files.iter().find(|a| a.name == name);
+    let beside = dir.join(other);
+    let other_here = beside.is_file() && !same_dir(&beside, exe);
+    find(own)
+        .map(|asset| (exe.to_path_buf(), asset))
+        .into_iter()
+        .chain(
+            find(other)
+                .filter(|_| other_here)
+                .map(|asset| (beside.clone(), asset)),
+        )
+        .collect()
 }
 
 /// Streams one asset into memory, reporting progress and stopping early if
@@ -467,7 +378,7 @@ fn parse_install_location(output: &str) -> Option<PathBuf> {
     (!value.is_empty()).then(|| PathBuf::from(value))
 }
 
-/// Same folder, whatever the spelling or the trailing separator.
+/// Same folder (or file), whatever the spelling or the trailing separator.
 fn same_dir(a: &Path, b: &Path) -> bool {
     match (a.canonicalize(), b.canonicalize()) {
         (Ok(a), Ok(b)) => a == b,
@@ -599,10 +510,9 @@ fn is_newer(candidate: &str, current: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        describe, is_newer, keep_setup, notes_between, parse_install_location, pick, plan, ready,
-        replace_files, verify, GhRelease, Role, CHECKSUMS, RENAMED_CLI, SETUP,
+        describe, is_newer, notes_between, parse_install_location, pick, plan, replace_files,
+        verify, GhRelease, Role, APP, CLI,
     };
-    use std::path::Path;
 
     #[test]
     fn the_installed_folder_is_read_out_of_regs_output() {
@@ -622,8 +532,8 @@ mod tests {
 
     /// The releases GitHub would return, newest first, as it sorts them.
     fn releases() -> Vec<GhRelease> {
-        let built = r#"[{"name":"heatlog-gui.exe","browser_download_url":"u"},
-                        {"name":"heatlog.exe","browser_download_url":"u"},
+        let built = r#"[{"name":"heatlog.exe","browser_download_url":"u"},
+                        {"name":"heatlog-cli.exe","browser_download_url":"u"},
                         {"name":"SHA256SUMS.txt","browser_download_url":"u"}]"#;
         serde_json::from_str(
             &r#"[
@@ -631,7 +541,7 @@ mod tests {
                "body":"unfinished","assets":BUILT},
               {"tag_name":"v0.4.2","html_url":"h/42","draft":false,"prerelease":false,
                "body":"published, still building","assets":[
-                 {"name":"heatlog-gui.exe","browser_download_url":"u"}]},
+                 {"name":"heatlog.exe","browser_download_url":"u"}]},
               {"tag_name":"v0.4.1-beta.1","html_url":"h/41b","draft":false,"prerelease":true,
                "body":"beta notes","assets":BUILT},
               {"tag_name":"v0.4.0","html_url":"h/40","draft":false,"prerelease":false,
@@ -646,63 +556,39 @@ mod tests {
         .unwrap()
     }
 
-    /// v0.6.0 renames the files: offered once its installer, command line
-    /// and checksums are up, and installed by its installer where heatlog
-    /// was installed. Never swapped by name, which would put the app where
-    /// the command line was.
+    /// Each program replaces itself with its own build, whatever its file
+    /// is called, and the other only where it already sits beside it.
     #[test]
-    fn a_release_with_the_new_names_goes_through_its_installer() {
-        let release = |assets: &str| -> GhRelease {
-            serde_json::from_str(&format!(
-                r#"{{"tag_name":"v0.6.0","prerelease":false,"assets":[{assets}]}}"#
-            ))
-            .unwrap()
+    fn each_program_updates_itself_and_only_what_is_beside_it() {
+        let available = describe(releases().remove(3));
+        let dir = std::env::temp_dir().join(format!("heatlog-plan-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let names = |p: Vec<(std::path::PathBuf, &super::Asset)>| -> Vec<(String, String)> {
+            p.into_iter()
+                .map(|(path, a)| {
+                    let file = path.file_name().unwrap().to_string_lossy().into_owned();
+                    (file, a.name.clone())
+                })
+                .collect()
         };
-        let asset = |name: &str| format!(r#"{{"name":"{name}","browser_download_url":"u"}}"#);
-        let full = [RENAMED_CLI, "heatlog.exe", SETUP, CHECKSUMS]
-            .map(asset)
-            .join(",");
-        assert!(ready(&release(&full)));
-        let building = [RENAMED_CLI, "heatlog.exe", CHECKSUMS].map(asset).join(",");
-        assert!(!ready(&release(&building)));
+        let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
 
-        let available = describe(release(&full));
-        assert!(available.renamed);
-        let names: Vec<&str> = available
-            .app_files
-            .iter()
-            .map(|a| a.name.as_str())
-            .collect();
-        assert_eq!(names, [RENAMED_CLI]);
-
-        let dir = Path::new(r"C:\nowhere");
-        let exe = dir.join("heatlog.exe");
-        let installed = plan(&available, Role::App, true, dir, &exe).unwrap();
-        assert_eq!(installed.len(), 1);
-        assert_eq!(installed[0].1.name, SETUP);
-        assert!(installed[0].0.starts_with(std::env::temp_dir()));
-
-        let cli = plan(&available, Role::Cli, false, dir, &exe).unwrap();
+        // A standalone command line updated by v0.5.4 is still called
+        // heatlog.exe: it must get the command line, not the app.
+        let app = dir.join(APP);
+        std::fs::write(&app, b"").unwrap();
         assert_eq!(
-            (cli[0].0.as_path(), cli[0].1.name.as_str()),
-            (exe.as_path(), RENAMED_CLI)
+            names(plan(&available, Role::Cli, &dir, &app)),
+            [pair(APP, CLI)]
         );
 
-        let portable_app = plan(&available, Role::App, false, dir, &exe);
-        assert!(portable_app.is_err_and(|e| e.to_string().contains(SETUP)));
-    }
-
-    /// Between being checked and being run, the installer can be read
-    /// but not changed, renamed or deleted.
-    #[test]
-    fn a_downloaded_installer_cannot_be_swapped_before_it_runs() {
-        let path = std::env::temp_dir().join(format!("heatlog-keep-{}.exe", std::process::id()));
-        let setup = keep_setup(path.clone(), b"checked").unwrap();
-        assert_eq!(std::fs::read(&path).unwrap(), b"checked");
-        assert!(std::fs::OpenOptions::new().write(true).open(&path).is_err());
-        assert!(std::fs::remove_file(&path).is_err());
-        drop(setup);
-        std::fs::remove_file(&path).unwrap();
+        // Installed: both programs, each under its own name.
+        std::fs::write(dir.join(CLI), b"").unwrap();
+        assert_eq!(
+            names(plan(&available, Role::App, &dir, &app)),
+            [pair(APP, APP), pair(CLI, CLI)]
+        );
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

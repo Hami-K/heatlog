@@ -2,7 +2,7 @@
 //! frame so the edges are exact: no title bar, border or desktop. Built
 //! only with `--features shots`, never shipped.
 //!
-//! `heatlog-gui --shots <out dir> --appdata <dir>` runs heatlog against a
+//! `heatlog --shots <out dir> --appdata <dir>` runs heatlog against a
 //! scratch settings folder (recordings in `<dir>\heatlog\sessions`), walks
 //! through the pages below, saves one PNG each, then quits. `--set site`
 //! takes the website's shots instead, from a real recording.

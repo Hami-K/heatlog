@@ -22,20 +22,22 @@ jobs:
       - name: Publish checksums
         run: |
           $files = "installer\dist\heatlog-setup.exe",
-                   "target\release\heatlog-gui.exe",
-                   "target\release\heatlog.exe"
+                   "target\release\heatlog.exe",
+                   "target\release\heatlog-cli.exe"
           $lines = foreach ($f in $files) {
             "{0}  {1}" -f (Get-FileHash $f -Algorithm SHA256).Hash.ToLower(), (Split-Path $f -Leaf)
           }
           $lines | Set-Content -Encoding ascii SHA256SUMS.txt
           Get-Content SHA256SUMS.txt
       # Notes are written when the release is created; this only attaches
-      # the installer, the portable binaries and their checksums, which the
-      # in-app updater verifies a download against before running it.
+      # the installer, the programs and their checksums. The app's own
+      # download is for the in-app updater, which swaps files by name and
+      # checks each against SHA256SUMS.txt; people get the app through the
+      # installer.
       - uses: softprops/action-gh-release@v2
         with:
           files: |
             installer/dist/heatlog-setup.exe
-            target/release/heatlog-gui.exe
             target/release/heatlog.exe
+            target/release/heatlog-cli.exe
             SHA256SUMS.txt

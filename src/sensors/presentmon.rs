@@ -76,6 +76,7 @@ const NOT_GAMES: &[&str] = &[
     // heatlog
     "heatlog-gui.exe",
     "heatlog.exe",
+    "heatlog-cli.exe",
 ];
 
 pub(crate) fn not_a_game(app: &str) -> bool {

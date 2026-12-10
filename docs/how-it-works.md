@@ -40,8 +40,8 @@ cd heatlog
 cargo build --release
 ```
 
-The binaries are `target\release\heatlog-gui.exe` and
-`target\release\heatlog.exe`. Building the installer additionally needs
+The binaries are `target\release\heatlog.exe` (the app) and
+`target\release\heatlog-cli.exe` (the command line). Building the installer additionally needs
 [Inno Setup 6](https://jrsoftware.org/isinfo.php):
 
 ```

@@ -69,6 +69,7 @@ fn main() -> Result<(), eframe::Error> {
         return Ok(());
     }
     heatlog::elevate::migrate_compat_flag();
+    heatlog::autostart::follow_exe();
     // Asked for in Settings. Said no to, heatlog simply starts as it is.
     if heatlog::elevate::always_elevated() && !heatlog::elevate::is_elevated() {
         // This one keeps the slot until it exits; the elevated one waits.
@@ -1339,15 +1340,7 @@ impl App {
                     }
                     self.install = None;
                 }
-                updater::Action::Restart => match install.take_setup() {
-                    // A renaming release: its installer replaces the files,
-                    // so this copy only starts it and gets out of the way.
-                    Some(setup) => match setup.run() {
-                        Ok(()) => self.exit(ctx),
-                        Err(e) => self.error = Some(format!("{e:#}")),
-                    },
-                    None => self.restart(ctx),
-                },
+                updater::Action::Restart => self.restart(ctx),
             }
             return; // one dialog at a time
         }

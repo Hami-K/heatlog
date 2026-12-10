@@ -35,20 +35,20 @@ RestartApplications=no
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 
 [Files]
-Source: "..\target\release\heatlog-gui.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\target\release\heatlog.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\target\release\heatlog-cli.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "heatlog.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
-; Licences of the fonts bundled inside heatlog-gui.exe.
+; Licences of the fonts bundled inside heatlog.exe.
 Source: "..\assets\fonts\*-OFL.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 
 ; AppUserModelID matches the id heatlog sets on its own window, so
 ; Windows treats a pinned shortcut and the running app as one app - which
 ; is what keeps a taskbar pin working after an in-app update.
 [Icons]
-Name: "{autoprograms}\heatlog"; Filename: "{app}\heatlog-gui.exe"; IconFilename: "{app}\heatlog.ico"; AppUserModelID: "HamiKhatri.heatlog"
-Name: "{autodesktop}\heatlog"; Filename: "{app}\heatlog-gui.exe"; IconFilename: "{app}\heatlog.ico"; AppUserModelID: "HamiKhatri.heatlog"; Tasks: desktopicon
+Name: "{autoprograms}\heatlog"; Filename: "{app}\heatlog.exe"; IconFilename: "{app}\heatlog.ico"; AppUserModelID: "HamiKhatri.heatlog"
+Name: "{autodesktop}\heatlog"; Filename: "{app}\heatlog.exe"; IconFilename: "{app}\heatlog.ico"; AppUserModelID: "HamiKhatri.heatlog"; Tasks: desktopicon
 
 ; "Start with Windows" is set from inside heatlog; uninstalling removes it,
 ; so Windows is not left starting a program that is gone. Never created here.
@@ -59,10 +59,67 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 ; Windows caches icons by path; an upgrade that changes the icon would
 ; otherwise keep showing the old one in shortcuts and jump lists.
 Filename: "{sys}\ie4uinit.exe"; Parameters: "-show"; Flags: runhidden nowait
-Filename: "{app}\heatlog-gui.exe"; Description: "Start heatlog"; Flags: nowait postinstall skipifsilent
-; v0.6.0 (heatlog.exe is the app, heatlog-cli.exe the command line): heatlog
-; 0.5.4 and later install it by running this installer with /SILENT and
-; exiting, so this script must then start heatlog.exe itself (no
-; skipifsilent), remove the old heatlog-gui.exe, and point the shortcuts at
-; heatlog.exe; the app must move its "Start with Windows" and "Always
-; start as administrator" settings over to the new name.
+Filename: "{app}\heatlog.exe"; Description: "Start heatlog"; Flags: nowait postinstall skipifsilent
+
+[Code]
+// Before v0.6.0 the app was heatlog-gui.exe and heatlog.exe the command
+// line. heatlog's updater installs v0.6.0 by running this installer with
+// /SILENT and exiting, so this code finishes the move.
+const
+  OldApp = 'heatlog-gui.exe';
+
+// Points the shortcuts in Folder that open the old app at the new one.
+// Load and Save keep the rest of a shortcut, including the
+// AppUserModelID that ties a taskbar pin to the running app.
+procedure RepointShortcuts(Folder: String);
+var
+  Shell, Link: Variant;
+  Found: TFindRec;
+  Old: String;
+begin
+  Old := ExpandConstant('{app}\') + OldApp;
+  if not FindFirst(Folder + '\*.lnk', Found) then
+    exit;
+  try
+    Shell := CreateOleObject('WScript.Shell');
+    repeat
+      try
+        Link := Shell.CreateShortcut(Folder + '\' + Found.Name);
+        if CompareText(Link.TargetPath, Old) = 0 then begin
+          Link.TargetPath := ExpandConstant('{app}\heatlog.exe');
+          if Pos(Lowercase(OldApp), Lowercase(Link.IconLocation)) > 0 then
+            Link.IconLocation := ExpandConstant('{app}\heatlog.exe') + ',0';
+          Link.Save;
+        end;
+      except
+        Log('Could not check shortcut ' + Found.Name);
+      end;
+    until not FindNext(Found);
+  except
+    Log('Could not check the shortcuts in ' + Folder);
+  end;
+  FindClose(Found);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  I, Code: Integer;
+  Old: String;
+begin
+  if CurStep <> ssPostInstall then
+    exit;
+  Old := ExpandConstant('{app}\') + OldApp;
+  // The old app may still be closing after starting this update.
+  for I := 1 to 20 do begin
+    if (not FileExists(Old)) or DeleteFile(Old) then
+      break;
+    Sleep(500);
+  end;
+  DeleteFile(Old + '.old');
+  RepointShortcuts(ExpandConstant('{userappdata}\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar'));
+  RepointShortcuts(ExpandConstant('{userdesktop}'));
+  RepointShortcuts(ExpandConstant('{userprograms}'));
+  // Installed from inside heatlog, which has exited: start the new one.
+  if WizardSilent then
+    ExecAsOriginalUser(ExpandConstant('{app}\heatlog.exe'), '', '', SW_SHOWNORMAL, ewNoWait, Code);
+end;

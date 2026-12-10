@@ -5,6 +5,16 @@ edition = "2021"
 description = "Records hardware stats while you game and reports throttling afterwards"
 repository = "https://github.com/Hami-K/heatlog"
 license = "MIT"
+autobins = false
+
+# From v0.6.0 the app is heatlog.exe and the command line heatlog-cli.exe.
+[[bin]]
+name = "heatlog"
+path = "src/bin/heatlog-gui/main.rs"
+
+[[bin]]
+name = "heatlog-cli"
+path = "src/main.rs"
 
 [dependencies]
 anyhow = "1"

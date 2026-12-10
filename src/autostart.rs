@@ -14,6 +14,21 @@ pub fn enabled() -> bool {
     crate::update::reg_value(RUN_KEY, NAME).is_some()
 }
 
+/// Points an existing Run entry at this exe, so "Start with Windows"
+/// survives v0.6.0's rename (heatlog-gui.exe became heatlog.exe) or a
+/// moved copy. Call once at start-up.
+pub fn follow_exe() {
+    let Ok(exe) = crate::elevate::exe() else {
+        return;
+    };
+    let here = exe.to_string_lossy().to_ascii_lowercase();
+    if crate::update::reg_value(RUN_KEY, NAME)
+        .is_some_and(|v| !v.to_ascii_lowercase().contains(&here))
+    {
+        let _ = set(true);
+    }
+}
+
 /// Adds or removes the Run entry for this executable.
 pub fn set(on: bool) -> Result<()> {
     let command = format!("\"{}\" {TRAY_ARG}", crate::elevate::exe()?.display());

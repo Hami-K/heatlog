@@ -32,6 +32,20 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
 
+  # The installer script, its code included, compiles. Stand-ins take
+  # the programs' place: only the release builds the real ones.
+  installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          New-Item -ItemType Directory -Force target\release | Out-Null
+          "x" | Set-Content target\release\heatlog.exe, target\release\heatlog-cli.exe
+          $iscc = Get-ChildItem "C:\Program Files*\Inno Setup 6\ISCC.exe" |
+            Select-Object -First 1 -ExpandProperty FullName
+          & $iscc /O- installer\heatlog.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
   # Line coverage, shown on the run's summary page. Its own runner: an
   # instrumented build next to the normal one would fill the disk.
   coverage:

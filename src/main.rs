@@ -7,7 +7,7 @@ use heatlog::{config, report, sensors, session};
 
 #[derive(Parser)]
 #[command(
-    name = "heatlog",
+    name = "heatlog-cli",
     version,
     about = "Records hardware stats while you game and reports on them afterwards"
 )]
@@ -141,7 +141,7 @@ fn update() -> Result<()> {
     // next start.
     let cancel = std::sync::atomic::AtomicBool::new(false);
     let mut shown = 0u64;
-    let done = heatlog::update::install_in_place(
+    heatlog::update::install_in_place(
         &available,
         heatlog::update::Role::Cli,
         &cancel,
@@ -158,15 +158,6 @@ fn update() -> Result<()> {
             }
         },
     )?;
-    if let heatlog::update::Done::Setup(setup) = done {
-        // v0.6.0 and later rename heatlog's files: their installer does it.
-        setup.run()?;
-        println!(
-            "The heatlog {} installer is running; it closes heatlog while it works.",
-            available.version
-        );
-        return Ok(());
-    }
     println!(
         "heatlog {} installed. Run it again to use the new version.",
         available.version

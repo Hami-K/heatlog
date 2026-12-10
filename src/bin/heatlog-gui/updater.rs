@@ -15,14 +15,9 @@ use crate::theme::{font, pal};
 const RELEASES_PAGE: &str = "https://github.com/Hami-K/heatlog/releases";
 
 pub enum Phase {
-    Downloading {
-        got: u64,
-        total: u64,
-    },
+    Downloading { got: u64, total: u64 },
     Installing,
-    /// With the installer to run, for a release that renames heatlog's
-    /// files (v0.6.0 on).
-    Installed(Option<update::Setup>),
+    Installed,
     Failed(String),
 }
 
@@ -66,8 +61,7 @@ pub fn start(available: &Available, ctx: &egui::Context) -> Install {
                 },
             );
         send(match result {
-            Ok(update::Done::Replaced) => Phase::Installed(None),
-            Ok(update::Done::Setup(setup)) => Phase::Installed(Some(setup)),
+            Ok(()) => Phase::Installed,
             Err(e) => Phase::Failed(format!("{e:#}")),
         });
     });
@@ -93,15 +87,7 @@ impl Install {
     }
 
     pub fn installed(&self) -> bool {
-        matches!(self.phase, Phase::Installed(_))
-    }
-
-    /// The installer to run instead of restarting, if this update has one.
-    pub fn take_setup(&mut self) -> Option<update::Setup> {
-        match &mut self.phase {
-            Phase::Installed(setup) => setup.take(),
-            _ => None,
-        }
+        matches!(self.phase, Phase::Installed)
     }
 }
 
@@ -166,36 +152,20 @@ pub fn dialog(ctx: &egui::Context, install: &mut Install) -> Action {
                     ui.add_space(6.0);
                     ui.label(RichText::new("Replacing heatlog's files.").weak());
                 }
-                Phase::Installed(setup) => {
-                    let setup = setup.is_some();
+                Phase::Installed => {
                     ui.label(
-                        RichText::new(if setup {
-                            "Update downloaded"
-                        } else {
-                            "Update installed"
-                        })
-                        .color(pal(ui).green)
-                        .font(font::heading(18.0)),
+                        RichText::new("Update installed")
+                            .color(pal(ui).green)
+                            .font(font::heading(18.0)),
                     );
                     ui.add_space(6.0);
-                    ui.label(match setup {
-                        true => format!(
-                            "heatlog {} renames heatlog's files, so its installer does the rest. \
-                             heatlog closes while it runs.",
-                            install.version
-                        ),
-                        false => {
-                            format!("heatlog {} is ready. Restart to finish.", install.version)
-                        }
-                    });
+                    ui.label(format!(
+                        "heatlog {} is ready. Restart to finish.",
+                        install.version
+                    ));
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
-                        let label = if setup {
-                            "Install now"
-                        } else {
-                            "Restart heatlog"
-                        };
-                        if ui.button(label).clicked() {
+                        if ui.button("Restart heatlog").clicked() {
                             action = Action::Restart;
                         }
                         if ui.button("Later").clicked() {

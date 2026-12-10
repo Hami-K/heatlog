@@ -107,16 +107,17 @@ restart it that way, and heatlog never elevates on its own. Everything else
 works without it. See [CPU temperature and fans](docs/cpu-temperature.md)
 for the options.
 
-The same recording and reports are available from the command line:
+The same recording and reports are available from the command line,
+`heatlog-cli.exe`:
 
 ```
-heatlog snapshot          # read all sensors once and print them
-heatlog record            # record until stopped (q, Esc or Ctrl-C)
-heatlog record --auto     # wait for a configured game, record while it runs
-heatlog list              # show recorded sessions
-heatlog report            # summarise the most recent session
-heatlog report --html --open                # HTML report with charts
-heatlog update            # check GitHub for a newer version
+heatlog-cli snapshot          # read all sensors once and print them
+heatlog-cli record            # record until stopped (q, Esc or Ctrl-C)
+heatlog-cli record --auto     # wait for a configured game, record while it runs
+heatlog-cli list              # show recorded sessions
+heatlog-cli report            # summarise the most recent session
+heatlog-cli report --html --open                # HTML report with charts
+heatlog-cli update            # check GitHub for a newer version
 ```
 
 ## Known issues
