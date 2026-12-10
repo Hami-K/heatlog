@@ -784,6 +784,16 @@ impl eframe::App for App {
             }))
             .show(ctx, |ui| {
                 self.banners(ui, ctx);
+                let live = self.view.is_none()
+                    && self.comparison.is_none()
+                    && matches!(
+                        self.page,
+                        Page::Overview | Page::Cpu | Page::Gpu | Page::Memory
+                    );
+                if live {
+                    // Stays put while the page scrolls under it.
+                    overview::live_header(ui, self);
+                }
                 // One scroll for whatever page is showing: without it a
                 // page taller than the window hides its own buttons.
                 // Each page keeps its own scroll position; one shared

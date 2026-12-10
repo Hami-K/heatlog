@@ -105,13 +105,7 @@ fn fan_speed_text(rpm: Option<u32>, source: Option<&str>) -> String {
 
 pub fn cpu(ui: &mut egui::Ui, app: &App) {
     let p = pal(ui);
-    let name = app
-        .info
-        .as_ref()
-        .map(|i| i.cpu_name.clone())
-        .unwrap_or_default();
     let source = app.info.as_ref().and_then(|i| i.cpu_temp_source);
-    kit::page_header(ui, "CPU", &name, 0.0, |_| {});
 
     // A driver heatlog has stopped trusting is worth saying out loud,
     // even though temperatures still work through another source.
@@ -198,7 +192,6 @@ pub fn gpu(ui: &mut egui::Ui, app: &App) {
     let main = info.and_then(|i| i.gpu.as_ref());
     match (main, app.latest.as_ref().and_then(|s| s.gpu.as_ref())) {
         (Some(gpu_info), Some(g)) => {
-            kit::page_header(ui, "GPU", &gpu_info.name, 0.0, |_| {});
             source_note(ui, gpu_info);
             // A GPU with no temperature to show gets its usage charted
             // instead of an empty chart.
@@ -243,7 +236,6 @@ pub fn gpu(ui: &mut egui::Ui, app: &App) {
             }
         }
         _ => {
-            kit::page_header(ui, "GPU", "", 0.0, |_| {});
             kit::card(ui, |ui| {
                 ui.label(
                     RichText::new(format!("{}  No GPU detected", icons::PLUGS))
@@ -347,7 +339,6 @@ fn gpu_stats(
 
 pub fn memory(ui: &mut egui::Ui, app: &App) {
     let p = pal(ui);
-    kit::page_header(ui, "Memory", "", 0.0, |_| {});
     let total_gb = app.info.as_ref().map(|i| i.ram_total_mib as f64 / 1024.0);
     live_chart(
         ui,

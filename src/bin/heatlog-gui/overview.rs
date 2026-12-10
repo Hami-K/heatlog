@@ -23,10 +23,6 @@ const TYPICAL_THROTTLE_C: f64 = 90.0;
 
 pub fn overview(ui: &mut Ui, app: &mut App) -> Option<Nav> {
     let mut nav = None;
-    let subtitle = subtitle(app);
-    kit::page_header(ui, "Overview", &subtitle, 540.0, |ui| {
-        record_controls(ui, app)
-    });
 
     kit::card(ui, |ui| {
         // Even halves: the CPU and GPU columns are the same width, so their
@@ -66,6 +62,24 @@ pub fn overview(ui: &mut Ui, app: &mut App) -> Option<Nav> {
         nav = Some(to);
     }
     nav
+}
+
+/// The header of the live pages (Overview, CPU, GPU, Memory), pinned
+/// above the scroll so recording is always one click away on them.
+pub fn live_header(ui: &mut Ui, app: &mut App) {
+    let info = app.info.as_ref();
+    let (title, subtitle) = match app.page {
+        Page::Cpu => ("CPU", info.map(|i| i.cpu_name.clone()).unwrap_or_default()),
+        Page::Gpu => (
+            "GPU",
+            info.and_then(|i| i.gpu.as_ref())
+                .map(|g| g.name.clone())
+                .unwrap_or_default(),
+        ),
+        Page::Memory => ("Memory", String::new()),
+        _ => ("Overview", subtitle(app)),
+    };
+    kit::page_header(ui, title, &subtitle, 540.0, |ui| record_controls(ui, app));
 }
 
 fn subtitle(app: &App) -> String {
