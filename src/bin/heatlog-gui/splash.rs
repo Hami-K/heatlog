@@ -19,9 +19,11 @@ const MIN_ON_SCREEN: f32 = 1.9;
 const INTRO_END: f32 = 2.4;
 /// The update check is waited for this long at most.
 const UPDATE_PATIENCE: f32 = 3.0;
+/// How long a CPU temperature source that should work gets to deliver.
+const TEMP_WAIT: Duration = Duration::from_secs(10);
 const FADE_OUT: f32 = 0.2;
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Step {
     Running,
     Done,
@@ -34,12 +36,17 @@ pub enum Step {
 pub struct Splash {
     start: Instant,
     still: bool,
-    flame: TextureHandle,
-    word: TextureHandle,
+    flame: Art,
+    word: Art,
     pub settings: Step,
     pub sensors: Step,
     /// What was found, e.g. "PawnIO, NVIDIA, Windows".
     pub sensors_found: String,
+    /// The first CPU temperature, so the app never opens on a blank one
+    /// a moment before it would have arrived.
+    temps: Step,
+    temps_since: Option<Instant>,
+    temps_found: &'static str,
     pub updates: Step,
     closing: Option<Instant>,
 }
@@ -86,47 +93,148 @@ fn colours(dark: bool) -> Colours {
     }
 }
 
-fn texture(ctx: &egui::Context, name: &str, png: &[u8]) -> TextureHandle {
-    let icon = eframe::icon_data::from_png_bytes(png).unwrap_or_default();
-    let image = egui::ColorImage::from_rgba_unmultiplied(
-        [icon.width as usize, icon.height as usize],
-        &icon.rgba,
-    );
-    // Mipmaps: drawn several times smaller than the artwork, plain
-    // linear filtering skips pixels and leaves jagged edges.
-    let options = egui::TextureOptions {
-        mipmap_mode: Some(egui::TextureFilter::Linear),
-        ..egui::TextureOptions::LINEAR
-    };
-    ctx.load_texture(name, image, options)
+/// One layer of the logo: white artwork whose alpha is the shape, drawn
+/// tinted. Kept as coverage and shrunk to the exact pixels it fills on
+/// screen, because the GPU's own shrinking (mipmaps) blurs it.
+struct Art {
+    w: usize,
+    h: usize,
+    alpha: Vec<f32>,
+    /// Built on the first frame, when the screen's scale is known, and
+    /// again if the window moves to a screen with another scale.
+    drawn: Option<(f32, TextureHandle)>,
+}
+
+impl Art {
+    fn new(png: &[u8]) -> Self {
+        let icon = eframe::icon_data::from_png_bytes(png).unwrap_or_default();
+        Self {
+            w: icon.width as usize,
+            h: icon.height as usize,
+            alpha: icon
+                .rgba
+                .chunks(4)
+                .map(|p| f32::from(p[3]) / 255.0)
+                .collect(),
+            drawn: None,
+        }
+    }
+
+    /// The texture for `size` points at the current scale, and the size
+    /// in points of its whole pixels.
+    fn texture(
+        &mut self,
+        ctx: &egui::Context,
+        name: &str,
+        size: egui::Vec2,
+    ) -> (egui::TextureId, egui::Vec2) {
+        let ppp = ctx.pixels_per_point();
+        let (dw, dh) = (
+            ((size.x * ppp).round() as usize).max(1),
+            ((size.y * ppp).round() as usize).max(1),
+        );
+        if self.drawn.as_ref().is_none_or(|(at, _)| *at != ppp) {
+            let alpha = shrink(&self.alpha, self.w, self.h, dw, dh);
+            let rgba: Vec<u8> = alpha
+                .iter()
+                .flat_map(|a| [255, 255, 255, (a * 255.0).round() as u8])
+                .collect();
+            let image = egui::ColorImage::from_rgba_unmultiplied([dw, dh], &rgba);
+            self.drawn = Some((
+                ppp,
+                ctx.load_texture(name, image, egui::TextureOptions::LINEAR),
+            ));
+        }
+        let id = self.drawn.as_ref().map(|(_, t)| t.id()).unwrap_or_default();
+        (id, vec2(dw as f32, dh as f32) / ppp)
+    }
+}
+
+/// Shrinks a coverage image by averaging each output pixel's whole
+/// footprint, part pixels by the part they cover: what a careful export
+/// at that size would give.
+fn shrink(src: &[f32], w: usize, h: usize, dw: usize, dh: usize) -> Vec<f32> {
+    fn weights(src: usize, dst: usize) -> Vec<Vec<(usize, f32)>> {
+        let scale = src as f32 / dst as f32;
+        (0..dst)
+            .map(|i| {
+                let (a, b) = (i as f32 * scale, (i + 1) as f32 * scale);
+                (a.floor() as usize..(b.ceil() as usize).min(src))
+                    .filter_map(|j| {
+                        let cover = b.min(j as f32 + 1.0) - a.max(j as f32);
+                        (cover > 0.0).then_some((j, cover / scale))
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+    let (wx, wy) = (weights(w, dw), weights(h, dh));
+    let mut rows = vec![0.0; dw * h];
+    for y in 0..h {
+        for (x, ws) in wx.iter().enumerate() {
+            rows[y * dw + x] = ws.iter().map(|&(j, k)| src[y * w + j] * k).sum();
+        }
+    }
+    let mut out = vec![0.0; dw * dh];
+    for (y, ws) in wy.iter().enumerate() {
+        for x in 0..dw {
+            out[y * dw + x] = ws
+                .iter()
+                .map(|&(j, k)| rows[j * dw + x] * k)
+                .sum::<f32>()
+                .min(1.0);
+        }
+    }
+    out
+}
+
+/// Where the wait for a first CPU temperature stands.
+fn temps_step(reading: bool, possible: bool, waited: Duration) -> Step {
+    if reading {
+        Step::Done
+    } else if !possible {
+        Step::Failed("none set up".to_string())
+    } else if waited >= TEMP_WAIT {
+        Step::Failed("none yet".to_string())
+    } else {
+        Step::Running
+    }
 }
 
 impl Splash {
-    pub fn new(ctx: &egui::Context, check_updates: bool) -> Self {
+    pub fn new(check_updates: bool) -> Self {
         Self {
             start: Instant::now(),
             still: reduced_motion(),
-            // The logo's two layers, white, tinted when drawn.
-            flame: texture(
-                ctx,
-                "splash-flame",
-                include_bytes!("../../../assets/logo-flame.png"),
-            ),
-            word: texture(
-                ctx,
-                "splash-word",
-                include_bytes!("../../../assets/logo-word.png"),
-            ),
+            flame: Art::new(include_bytes!("../../../assets/logo-flame.png")),
+            word: Art::new(include_bytes!("../../../assets/logo-word.png")),
             // Read before the window opened.
             settings: Step::Done,
             sensors: Step::Running,
             sensors_found: String::new(),
+            temps: Step::Running,
+            temps_since: None,
+            temps_found: "",
             updates: if check_updates {
                 Step::Running
             } else {
                 Step::Skipped
             },
             closing: None,
+        }
+    }
+
+    /// Called each frame once the sensors are known: whether a sample has
+    /// had a CPU temperature yet, whether one could still come, and from
+    /// where.
+    pub fn temps(&mut self, reading: bool, possible: bool, source: Option<&'static str>) {
+        if self.temps != Step::Running {
+            return;
+        }
+        let since = *self.temps_since.get_or_insert_with(Instant::now);
+        self.temps = temps_step(reading, possible, since.elapsed());
+        if let (Step::Done, Some(source)) = (&self.temps, source) {
+            self.temps_found = source;
         }
     }
 
@@ -140,6 +248,7 @@ impl Splash {
         let floor = if self.still { MIN_ON_SCREEN } else { INTRO_END };
         self.settings != Step::Running
             && self.sensors != Step::Running
+            && self.temps != Step::Running
             && (self.updates != Step::Running || t >= UPDATE_PATIENCE)
             && t >= floor
     }
@@ -176,7 +285,7 @@ impl Splash {
                     c.bg.gamma_multiply(fade),
                     egui::Stroke::new(1.0_f32, c.border.gamma_multiply(fade)),
                 );
-                self.logo(painter, full, &c, t, fade);
+                self.logo(ctx, painter, full, &c, t, fade);
                 self.steps(painter, full, &c, t, fade, bar);
                 painter.text(
                     pos2(full.left() + 24.0, full.bottom() - 20.0),
@@ -200,17 +309,27 @@ impl Splash {
     }
 
     fn running(&self) -> bool {
-        [&self.settings, &self.sensors, &self.updates]
+        [&self.settings, &self.sensors, &self.temps, &self.updates]
             .iter()
             .any(|s| **s == Step::Running)
     }
 
-    fn logo(&self, painter: &egui::Painter, full: Rect, c: &Colours, t: f32, fade: f32) {
+    fn logo(
+        &mut self,
+        ctx: &egui::Context,
+        painter: &egui::Painter,
+        full: Rect,
+        c: &Colours,
+        t: f32,
+        fade: f32,
+    ) {
         // Logo units (the SVG's viewBox) to points: the wordmark's glyphs,
         // 87 units tall, come out at 48.
         let s = 48.0 / 87.0;
-        let flame_size = vec2(76.0, 94.0) * s;
-        let word_size = vec2(347.0, 87.0) * s;
+        let (flame_tex, flame_size) = self
+            .flame
+            .texture(ctx, "splash-flame", vec2(76.0, 94.0) * s);
+        let (word_tex, word_size) = self.word.texture(ctx, "splash-word", vec2(347.0, 87.0) * s);
         let group = 458.0 * s;
         let centre_y = full.top() + 118.0;
         let left = full.center().x - group / 2.0;
@@ -223,9 +342,13 @@ impl Splash {
         };
         let sweep = bezier(0.22, 1.0, 0.36, 1.0, ((t - 1.08) / 0.72).clamp(0.0, 1.0));
         let flame_x = full.center().x + (left + flame_size.x / 2.0 - full.center().x) * sweep;
-        let flame = Rect::from_center_size(pos2(flame_x, centre_y), flame_size * scale);
+        let mut flame = Rect::from_center_size(pos2(flame_x, centre_y), flame_size * scale);
+        if scale == 1.0 {
+            // At rest: on whole pixels, so each one maps to one.
+            flame = Rect::from_min_size(painter.round_pos_to_pixels(flame.min), flame_size);
+        }
         painter.image(
-            self.flame.id(),
+            flame_tex,
             flame,
             Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
             c.flame.gamma_multiply(flame_in * fade),
@@ -233,14 +356,14 @@ impl Splash {
 
         let word_in = ease_out(((t - 1.32) / 0.72).clamp(0.0, 1.0));
         let word = Rect::from_min_size(
-            pos2(
+            painter.round_pos_to_pixels(pos2(
                 left + 112.0 * s + 14.0 * (1.0 - word_in),
                 centre_y - flame_size.y / 2.0 + (31.0 - 18.5) * s,
-            ),
+            )),
             word_size,
         );
         painter.image(
-            self.word.id(),
+            word_tex,
             word,
             Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
             c.word.gamma_multiply(word_in * fade),
@@ -267,15 +390,21 @@ impl Splash {
             (Step::Running, _) | (_, true) => "Finding sensors".to_string(),
             _ => format!("Finding sensors: {}", self.sensors_found),
         };
-        let rows: [(&str, &Step); 3] = [
-            ("Loading settings", &self.settings),
-            (sensors.as_str(), &self.sensors),
-            ("Checking for updates", &self.updates),
+        let temps = match self.temps_found {
+            "" => "Finding temperature sources".to_string(),
+            found => format!("Finding temperature sources: {found}"),
+        };
+        // Only the update check carries on once the app is open.
+        let rows: [(&str, &Step, bool); 4] = [
+            ("Loading settings", &self.settings, false),
+            (sensors.as_str(), &self.sensors, false),
+            (temps.as_str(), &self.temps, false),
+            ("Checking for updates", &self.updates, true),
         ];
-        for (label, step) in rows {
+        for (label, step, background) in rows {
             let (dot, text, note) = match step {
                 Step::Done => (c.done, c.text, None),
-                Step::Running if t >= UPDATE_PATIENCE => (
+                Step::Running if background && t >= UPDATE_PATIENCE => (
                     c.muted,
                     c.muted,
                     Some("continues in the background".to_string()),
@@ -377,6 +506,38 @@ fn reduced_motion() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shrinking_keeps_coverage() {
+        // A 10x10 shape whose left half is solid, shrunk to 3x3.
+        let src: Vec<f32> = (0..100)
+            .map(|i| if i % 10 < 5 { 1.0 } else { 0.0 })
+            .collect();
+        let out = shrink(&src, 10, 10, 3, 3);
+        let total: f32 = out.iter().sum::<f32>() * (100.0 / 9.0);
+        assert!((total - 50.0).abs() < 0.01, "{total}");
+        assert!((out[0] - 1.0).abs() < 1e-5 && out[2].abs() < 1e-5);
+        assert!(
+            (out[1] - 0.5).abs() < 1e-5,
+            "the middle pixel is half covered"
+        );
+    }
+
+    #[test]
+    fn the_temperature_wait_ends_on_a_reading_or_when_it_cannot_come() {
+        let soon = Duration::from_secs(2);
+        assert_eq!(temps_step(true, true, soon), Step::Done);
+        assert_eq!(temps_step(false, true, soon), Step::Running);
+        // Nothing set up: no waiting at all.
+        assert!(matches!(
+            temps_step(false, false, Duration::ZERO),
+            Step::Failed(_)
+        ));
+        assert!(matches!(
+            temps_step(false, true, TEMP_WAIT),
+            Step::Failed(_)
+        ));
+    }
 
     #[test]
     fn the_sweep_curve_starts_fast_and_lands_softly() {

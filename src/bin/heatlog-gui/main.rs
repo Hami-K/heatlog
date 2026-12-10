@@ -426,7 +426,7 @@ impl App {
             list_query: String::new(),
             list_filter: recordings::Filter::default(),
             update_checked: None,
-            splash: (!in_tray).then(|| splash::Splash::new(&cc.egui_ctx, cfg.check_updates)),
+            splash: (!in_tray).then(|| splash::Splash::new(cfg.check_updates)),
             ready_marked: false,
             status: (pruned > 0).then(|| Status::new(format!("Deleted {pruned} old recording(s)"))),
             info: None,
@@ -862,6 +862,14 @@ impl eframe::App for App {
             if let Some(info) = &self.info {
                 splash.sensors = splash::Step::Done;
                 splash.sensors_found = sensors_found(info);
+                // A source that is set up delivers within seconds. With
+                // none, only PawnIO's first try (right after the first
+                // sample) can still find one; after that, nothing will
+                // before the next look in 15 s.
+                let reading = self.latest.as_ref().is_some_and(|s| s.cpu_temp_c.is_some());
+                let possible = info.cpu_temp_source.is_some()
+                    || (info.caps.pawnio_usable() && self.prev.is_none());
+                splash.temps(reading, possible, info.cpu_temp_source);
             }
             if let Some(answer) = &self.update_checked {
                 splash.updates = match answer {
