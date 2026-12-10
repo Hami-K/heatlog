@@ -283,12 +283,16 @@ fn cpu_headroom(ui: &mut Ui, app: &App) -> Option<Nav> {
         None => (TYPICAL_THROTTLE_C, Limit::Typical),
     };
     let shown = temp.map(|_| f64::from(app.smooth(|s| s.cpu_temp_c.unwrap_or(0.0))));
+    // Named like the GPU column beside it.
+    let label = app.info.as_ref().map_or("CPU".to_string(), |i| {
+        format!("CPU · {}", crate::names::plain(&i.cpu_name))
+    });
     let column = match shown {
         Some(c) => {
             let (bold, rest) = headroom_sentence("CPU", c, throttle, limit);
             Column {
                 stale: app.stale.contains("cpu_temp"),
-                label: "CPU package".to_string(),
+                label: label.clone(),
                 pill: Some(heat_state(c, throttle, p)),
                 celsius: Some(c),
                 missing: "",
@@ -296,9 +300,9 @@ fn cpu_headroom(ui: &mut Ui, app: &App) -> Option<Nav> {
                 rest,
             }
         }
-        None if app.info.is_none() => Column::missing("CPU package", "Starting sensors...", ""),
+        None if app.info.is_none() => Column::missing(&label, "Starting sensors...", ""),
         None => Column::missing(
-            "CPU package",
+            &label,
             "Temperature not set up",
             "Windows doesn't share CPU temperature with ordinary apps. heatlog can read it \
              through PawnIO, HWiNFO or LibreHardwareMonitor.",
