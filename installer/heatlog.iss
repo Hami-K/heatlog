@@ -50,6 +50,11 @@ Source: "..\assets\fonts\*-OFL.txt"; DestDir: "{app}\licenses"; Flags: ignorever
 Name: "{autoprograms}\heatlog"; Filename: "{app}\heatlog-gui.exe"; IconFilename: "{app}\heatlog.ico"; AppUserModelID: "HamiKhatri.heatlog"
 Name: "{autodesktop}\heatlog"; Filename: "{app}\heatlog-gui.exe"; IconFilename: "{app}\heatlog.ico"; AppUserModelID: "HamiKhatri.heatlog"; Tasks: desktopicon
 
+; "Start with Windows" is set from inside heatlog; uninstalling removes it,
+; so Windows is not left starting a program that is gone. Never created here.
+[Registry]
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "heatlog"; Flags: uninsdeletevalue dontcreatekey
+
 [Run]
 ; Windows caches icons by path; an upgrade that changes the icon would
 ; otherwise keep showing the old one in shortcuts and jump lists.

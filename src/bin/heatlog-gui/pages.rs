@@ -1001,7 +1001,7 @@ pub fn settings(ui: &mut egui::Ui, app: &mut App) -> Option<Nav> {
             ui.add(
                 egui::Label::new(
                     RichText::new(
-                        "From the icon next to the clock: open heatlog, start or stop recording, or quit. Auto-record keeps watching for your games while the window is closed.",
+                        "From the icon next to the clock: open heatlog, start or stop recording, or quit. Auto-record keeps watching for your games while the window is closed. Windows does not start programs that always ask for administrator rights when you sign in, so this does nothing while \"Always start heatlog as administrator\" is on.",
                     )
                     .weak()
                     .small(),
