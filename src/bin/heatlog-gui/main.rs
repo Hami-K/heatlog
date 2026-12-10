@@ -12,6 +12,7 @@ mod names;
 mod overview;
 mod pages;
 mod recordings;
+mod single;
 mod splash;
 mod theme;
 mod tray;
@@ -50,17 +51,27 @@ fn window_handle(cc: &eframe::CreationContext<'_>) -> Option<isize> {
 fn main() -> Result<(), eframe::Error> {
     // Started by Windows at sign-in: straight to the tray, no window.
     let in_tray = std::env::args().any(|a| a == heatlog::autostart::TRAY_ARG);
+    if !single::claim() {
+        // Already running, perhaps hidden in the tray: show that one.
+        // From sign-in, it is already where it should be.
+        if !in_tray {
+            tray::show_running();
+        }
+        return Ok(());
+    }
     heatlog::elevate::migrate_compat_flag();
     // Asked for in Settings. Said no to, heatlog simply starts as it is.
-    if heatlog::elevate::always_elevated()
-        && !heatlog::elevate::is_elevated()
-        && heatlog::elevate::restart_as_admin(match in_tray {
+    if heatlog::elevate::always_elevated() && !heatlog::elevate::is_elevated() {
+        // The elevated heatlog needs the slot this one holds.
+        single::release();
+        let params = match in_tray {
             true => heatlog::autostart::TRAY_ARG,
             false => "",
-        })
-        .unwrap_or(false)
-    {
-        return Ok(());
+        };
+        if heatlog::elevate::restart_as_admin(params).unwrap_or(false) {
+            return Ok(());
+        }
+        single::claim();
     }
     // Left behind by an in-app update: Windows cannot delete a running
     // program, so the previous version is removed on the next start.
@@ -374,6 +385,9 @@ impl App {
         // while the window is hidden in the tray.
         let hwnd = window_handle(cc);
         alert::WINDOW.store(hwnd.unwrap_or(0), std::sync::atomic::Ordering::SeqCst);
+        if let Some(hwnd) = hwnd {
+            tray::listen_for_second_start(hwnd);
+        }
         let (cmds, events) = worker::spawn(cc.egui_ctx.clone());
         Self {
             cmds,
@@ -471,10 +485,18 @@ impl App {
         if self.recording.is_some() {
             return;
         }
+        // The new heatlog needs the slot this one holds.
+        single::release();
         match heatlog::elevate::restart_as_admin("") {
             Ok(true) => self.pending_close = true,
-            Ok(false) => self.set_status("heatlog carries on without administrator rights."),
-            Err(e) => self.error = Some(format!("{e:#}")),
+            Ok(false) => {
+                single::claim();
+                self.set_status("heatlog carries on without administrator rights.");
+            }
+            Err(e) => {
+                single::claim();
+                self.error = Some(format!("{e:#}"));
+            }
         }
     }
 
@@ -609,6 +631,8 @@ impl App {
     /// same path, so a pinned shortcut still points at it.
     fn restart(&self, ctx: &egui::Context) {
         if let Ok(exe) = std::env::current_exe() {
+            // The new heatlog needs the slot this one holds.
+            single::release();
             let _ = std::process::Command::new(exe).spawn();
         }
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);

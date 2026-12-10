@@ -112,6 +112,58 @@ pub fn open(hwnd: isize) {
     }
 }
 
+/// The message a second heatlog sends to ask the running one to show.
+fn show_message() -> u32 {
+    // SAFETY: registering a fixed, NUL-terminated name.
+    unsafe {
+        windows::Win32::UI::WindowsAndMessaging::RegisterWindowMessageW(windows::core::w!(
+            "heatlog.show"
+        ))
+    }
+}
+
+/// Listens for a second heatlog, tray mode or not. An elevated heatlog
+/// lets the message through from a normal one, which Windows otherwise
+/// blocks.
+pub fn listen_for_second_start(hwnd: isize) {
+    use windows::Win32::UI::WindowsAndMessaging::{ChangeWindowMessageFilterEx, MSGFLT_ALLOW};
+    // SAFETY: our own window, and a procedure that lives for the whole
+    // program.
+    unsafe {
+        let _ = ChangeWindowMessageFilterEx(HWND(hwnd as _), show_message(), MSGFLT_ALLOW, None);
+        let _ = SetWindowSubclass(HWND(hwnd as _), Some(show_proc), 2, 0);
+    }
+}
+
+/// From a second heatlog: asks the running one to show itself. Broadcast,
+/// because it may be hidden in the tray, where it has no window to find.
+pub fn show_running() {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        AllowSetForegroundWindow, ASFW_ANY, HWND_BROADCAST,
+    };
+    // SAFETY: plain Win32 calls with no pointers.
+    unsafe {
+        // The user just started this one, so it may hand over the focus.
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+        let _ = PostMessageW(Some(HWND_BROADCAST), show_message(), WPARAM(0), LPARAM(0));
+    }
+}
+
+unsafe extern "system" fn show_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _id: usize,
+    _data: usize,
+) -> LRESULT {
+    if msg == show_message() {
+        open(hwnd.0 as isize);
+        return LRESULT(0);
+    }
+    DefSubclassProc(hwnd, msg, wparam, lparam)
+}
+
 fn send(cmd: Cmd) {
     if let Some(link) = LINK.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
         let _ = link.cmds.send(cmd);

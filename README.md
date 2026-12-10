@@ -92,7 +92,8 @@ minimising the window keeps it running there, with Open, Start/Stop
 recording and Quit on its icon. Auto-record keeps watching for your games
 meanwhile. **Start heatlog with Windows** starts it there when you sign in,
 with no window; if heatlog always starts as administrator, Windows asks for
-permission then. Both are off unless you turn them on.
+permission then. Both are off unless you turn them on. Starting heatlog
+again while it runs brings up the copy that is already running.
 
 CPU temperature and FPS need heatlog to run as administrator; Settings can
 restart it that way, and heatlog never elevates on its own. Everything else
