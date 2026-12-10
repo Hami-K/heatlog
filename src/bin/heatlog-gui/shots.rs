@@ -184,6 +184,8 @@ pub fn tick(app: &mut App, ctx: &egui::Context) {
     let Some(run) = guard.as_mut() else { return };
     ctx.request_repaint();
     let Some(step) = run.steps.get(run.step) else {
+        // Exit for real: a plain close now asks what to do, and waits.
+        crate::tray::QUITTING.store(true, std::sync::atomic::Ordering::SeqCst);
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         return;
     };
