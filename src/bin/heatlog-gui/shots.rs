@@ -21,6 +21,8 @@ enum Go {
     Compare(&'static str, &'static str),
     /// A recording's temperature chart, scrolled down by this many points.
     Chart(&'static str, f32),
+    /// Anything else done to the app, then the page scrolled this far.
+    Do(fn(&mut App), f32),
 }
 
 struct Step {
@@ -83,6 +85,42 @@ const SITE_STEPS: &[Step] = &[
     },
 ];
 
+/// The Settings save bar, the unsaved-changes question and "Saved":
+/// `--set settings`.
+const SETTINGS_STEPS: &[Step] = &[
+    Step {
+        file: "settings-edited",
+        dark: true,
+        go: Go::Do(
+            |app| {
+                app.go(Nav::Page(Page::Settings));
+                app.settings.record_fps = !app.settings.record_fps;
+                app.settings.on_close = heatlog::config::OnClose::Tray;
+            },
+            900.0,
+        ),
+        settle: 2.0,
+    },
+    Step {
+        file: "settings-leave",
+        dark: false,
+        go: Go::Do(|app| app.go(Nav::Page(Page::Overview)), 900.0),
+        settle: 2.0,
+    },
+    Step {
+        file: "settings-saved",
+        dark: false,
+        go: Go::Do(
+            |app| {
+                app.unsaved_ask = None;
+                app.save_settings();
+            },
+            900.0,
+        ),
+        settle: 1.0,
+    },
+];
+
 struct Run {
     out: PathBuf,
     steps: &'static [Step],
@@ -109,10 +147,10 @@ pub fn from_args() {
     if let Some(out) = value("--shots") {
         *RUN.lock().unwrap() = Some(Run {
             out: PathBuf::from(out),
-            steps: if value("--set").as_deref() == Some("site") {
-                SITE_STEPS
-            } else {
-                STEPS
+            steps: match value("--set").as_deref() {
+                Some("site") => SITE_STEPS,
+                Some("settings") => SETTINGS_STEPS,
+                _ => STEPS,
             },
             step: 0,
             entered: None,
@@ -126,7 +164,7 @@ pub fn scroll() -> Option<f32> {
     let guard = RUN.lock().unwrap();
     let run = guard.as_ref()?;
     match run.steps.get(run.step)?.go {
-        Go::Chart(_, y) => Some(y),
+        Go::Chart(_, y) | Go::Do(_, y) => Some(y),
         _ => None,
     }
 }
@@ -158,6 +196,7 @@ pub fn tick(app: &mut App, ctx: &egui::Context) {
                     v.tab = view::Tab::Temperature;
                 }
             }
+            Go::Do(f, _) => f(app),
             Go::Compare(a, b) => {
                 app.go(Nav::Page(Page::Recordings));
                 app.comparison = Some(Box::new(

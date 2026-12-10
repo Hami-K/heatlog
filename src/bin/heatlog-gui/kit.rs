@@ -633,6 +633,15 @@ pub fn readout(
     painter.galley(rect.min + Vec2::new(8.0, 5.0), galley, p.text);
 }
 
+/// A small red dot just left of a setting whose value is not saved yet.
+pub fn changed_dot(ui: &Ui, rect: egui::Rect, changed: bool) {
+    if changed {
+        let y = rect.top() + rect.height().min(20.0) / 2.0;
+        ui.painter()
+            .circle_filled(egui::pos2(rect.left() - 10.0, y), 3.5, pal(ui).record);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::nice_ticks;

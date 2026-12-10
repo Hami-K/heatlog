@@ -3,7 +3,10 @@
 [Back to the README](../README.md)
 
 Settings live in `%APPDATA%\heatlog\config.toml`, created on first run, and
-can be edited from the app's Settings page:
+can be edited from the app's Settings page. Changes there apply once you
+press **Save** in the bar at the top of the page; a red dot marks each
+changed setting until then, and leaving the page or closing heatlog first
+asks whether to save or discard them:
 
 - `interval_secs` - seconds between samples (default 1)
 - `sessions_dir` - where sessions are stored; defaults to

@@ -833,7 +833,53 @@ pub fn start_lhm(path: &std::path::Path) -> Result<(), String> {
 
 // ------------------------------------------------------------------ settings
 
+/// Pinned above the Settings page while something is not saved, then
+/// "Saved" for a moment.
+pub fn settings_bar(ui: &mut egui::Ui, app: &mut App) {
+    let p = pal(ui);
+    let now = std::time::Instant::now();
+    if app.settings_changed() {
+        card(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("You have unsaved changes")
+                        .font(font::semibold(15.0))
+                        .color(p.record),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new("Save").color(Color32::WHITE))
+                                .fill(p.record),
+                        )
+                        .clicked()
+                    {
+                        app.save_settings();
+                    }
+                    if ui.button("Discard").clicked() {
+                        app.discard_settings();
+                    }
+                });
+            });
+        });
+        ui.add_space(GAP);
+    } else if let Some(flash) = &app.settings_flash {
+        if let Some(text) = flash.get(now) {
+            let alpha = flash.alpha(now);
+            card(ui, |ui| {
+                ui.label(
+                    RichText::new(text)
+                        .font(font::semibold(15.0))
+                        .color(p.green.gamma_multiply(alpha)),
+                );
+            });
+            ui.add_space(GAP);
+        }
+    }
+}
+
 pub fn settings(ui: &mut egui::Ui, app: &mut App) -> Option<Nav> {
+    let base = app.settings_base.clone();
     let mut nav = None;
     let path = heatlog::config::config_path()
         .map(|p| p.display().to_string())
@@ -867,7 +913,8 @@ pub fn settings(ui: &mut egui::Ui, app: &mut App) -> Option<Nav> {
             let mut remove = None;
             for (i, game) in app.settings.games.iter_mut().enumerate() {
                 ui.horizontal(|ui| {
-                    ui.text_edit_singleline(game);
+                    let r = ui.text_edit_singleline(game);
+                    kit::changed_dot(ui, r.rect, base.games.get(i) != Some(game));
                     if ui.button(icons::TRASH).clicked() {
                         remove = Some(i);
                     }
@@ -896,11 +943,12 @@ pub fn settings(ui: &mut egui::Ui, app: &mut App) -> Option<Nav> {
         card(ui, |ui| {
             ui.label(RichText::new("Recording").font(font::semibold(16.0)));
             ui.horizontal(|ui| {
-                ui.add(
+                let r = ui.add(
                     egui::DragValue::new(&mut app.settings.interval_secs)
                         .range(1..=60)
                         .suffix(" s"),
                 );
+                kit::changed_dot(ui, r.rect, app.settings.interval_secs != base.interval_secs);
                 ui.label(RichText::new("between samples").weak());
             });
         });
@@ -916,10 +964,13 @@ pub fn settings(ui: &mut egui::Ui, app: &mut App) -> Option<Nav> {
             ));
             ui.horizontal(|ui| {
                 let mut enabled = app.settings.delete_after_days > 0;
-                if ui
-                    .checkbox(&mut enabled, "Auto-delete old recordings")
-                    .changed()
-                {
+                let r = ui.checkbox(&mut enabled, "Auto-delete old recordings");
+                kit::changed_dot(
+                    ui,
+                    r.rect,
+                    app.settings.delete_after_days != base.delete_after_days,
+                );
+                if r.changed() {
                     app.settings.delete_after_days = if enabled { 30 } else { 0 };
                 }
                 if enabled {
@@ -941,9 +992,14 @@ pub fn settings(ui: &mut egui::Ui, app: &mut App) -> Option<Nav> {
 
         card(ui, |ui| {
             ui.label(RichText::new("Slowdown causes").font(font::semibold(16.0)));
-            ui.checkbox(
+            let r = ui.checkbox(
                 &mut app.settings.record_processes,
                 "Record which programs were busy",
+            );
+            kit::changed_dot(
+                ui,
+                r.rect,
+                app.settings.record_processes != base.record_processes,
             );
             ui.label(
                 RichText::new(
@@ -957,10 +1013,11 @@ pub fn settings(ui: &mut egui::Ui, app: &mut App) -> Option<Nav> {
 
         card(ui, |ui| {
             ui.label(RichText::new("Frames per second").font(font::semibold(16.0)));
-            ui.checkbox(
+            let r = ui.checkbox(
                 &mut app.settings.record_fps,
                 "Record FPS, 1% lows and stutters while heatlog runs as administrator",
             );
+            kit::changed_dot(ui, r.rect, app.settings.record_fps != base.record_fps);
             ui.add(
                 egui::Label::new(
                     RichText::new(
@@ -979,7 +1036,8 @@ pub fn settings(ui: &mut egui::Ui, app: &mut App) -> Option<Nav> {
 
         card(ui, |ui| {
             ui.label(RichText::new("Notification area").font(font::semibold(16.0)));
-            ui.label("When I close heatlog");
+            let r = ui.label("When I close heatlog");
+            kit::changed_dot(ui, r.rect, app.settings.on_close != base.on_close);
             use heatlog::config::OnClose;
             if let Some(picked) = kit::segmented(
                 ui,
@@ -1029,10 +1087,11 @@ pub fn settings(ui: &mut egui::Ui, app: &mut App) -> Option<Nav> {
 
         card(ui, |ui| {
             ui.label(RichText::new("Heat alerts").font(font::semibold(16.0)));
-            ui.checkbox(
+            let r = ui.checkbox(
                 &mut app.settings.heat_alerts,
                 "Notify me while recording when the CPU or GPU runs at its heat limit",
             );
+            kit::changed_dot(ui, r.rect, app.settings.heat_alerts != base.heat_alerts);
             ui.add(
                 egui::Label::new(
                     RichText::new(
@@ -1048,13 +1107,19 @@ pub fn settings(ui: &mut egui::Ui, app: &mut App) -> Option<Nav> {
 
         card(ui, |ui| {
             ui.label(RichText::new("Updates").font(font::semibold(16.0)));
-            ui.checkbox(
+            let r = ui.checkbox(
                 &mut app.settings.check_updates,
                 "Check GitHub for updates on start-up",
             );
-            ui.checkbox(
+            kit::changed_dot(ui, r.rect, app.settings.check_updates != base.check_updates);
+            let r = ui.checkbox(
                 &mut app.settings.include_prereleases,
                 "Include pre-releases (early versions, less tested)",
+            );
+            kit::changed_dot(
+                ui,
+                r.rect,
+                app.settings.include_prereleases != base.include_prereleases,
             );
             ui.label(
                 RichText::new(format!(
@@ -1078,7 +1143,14 @@ pub fn settings(ui: &mut egui::Ui, app: &mut App) -> Option<Nav> {
                 }
             }
             ui.add_space(4.0);
-            ui.label(RichText::new("Read it from").weak().small());
+            let r = ui.label(RichText::new("Read it from").weak().small());
+            kit::changed_dot(
+                ui,
+                r.rect,
+                !app.settings
+                    .temp_source
+                    .eq_ignore_ascii_case(&base.temp_source),
+            );
             for (value, label) in [
                 ("auto", "Whichever works best"),
                 ("pawnio", "PawnIO (needs heatlog as administrator)"),
@@ -1163,9 +1235,14 @@ pub fn settings(ui: &mut egui::Ui, app: &mut App) -> Option<Nav> {
 
         card(ui, |ui| {
             ui.label(RichText::new("PawnIO driver safety").font(font::semibold(16.0)));
-            ui.checkbox(
+            let r = ui.checkbox(
                 &mut app.settings.pawnio_safety_check,
                 "Check the PawnIO driver before reading hardware through it",
+            );
+            kit::changed_dot(
+                ui,
+                r.rect,
+                app.settings.pawnio_safety_check != base.pawnio_safety_check,
             );
             ui.label(
                 RichText::new(
@@ -1181,9 +1258,15 @@ pub fn settings(ui: &mut egui::Ui, app: &mut App) -> Option<Nav> {
             );
             ui.add_space(4.0);
             ui.add_enabled_ui(app.settings.pawnio_safety_check, |ui| {
-                ui.checkbox(
+                let r = ui.checkbox(
                     &mut app.settings.pawnio_if_heatlog_unmaintained,
                     "Keep using PawnIO even if heatlog stops being updated",
+                );
+                kit::changed_dot(
+                    ui,
+                    r.rect,
+                    app.settings.pawnio_if_heatlog_unmaintained
+                        != base.pawnio_if_heatlog_unmaintained,
                 );
             });
             ui.label(
@@ -1195,30 +1278,6 @@ pub fn settings(ui: &mut egui::Ui, app: &mut App) -> Option<Nav> {
                 .weak()
                 .small(),
             );
-        });
-        ui.add_space(10.0);
-
-        ui.horizontal(|ui| {
-            let p = pal(ui);
-            if ui
-                .add(
-                    egui::Button::new(RichText::new("Save settings").color(Color32::WHITE))
-                        .fill(p.record)
-                        .min_size(egui::vec2(0.0, 38.0)),
-                )
-                .clicked()
-            {
-                app.save_settings();
-            }
-            // Only while it is still true: an edit since saving takes it away.
-            if let Some((status, saved_as)) = &app.settings_saved {
-                if let Some(text) = status.get(std::time::Instant::now()) {
-                    if *saved_as == app.settings {
-                        let alpha = status.alpha(std::time::Instant::now());
-                        ui.label(RichText::new(text).color(p.green.gamma_multiply(alpha)));
-                    }
-                }
-            }
         });
     }
     nav

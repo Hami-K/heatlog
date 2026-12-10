@@ -311,6 +311,8 @@ pub fn install(ctx: &egui::Context, choice: Choice) {
             style.spacing.item_spacing = egui::vec2(10.0, 8.0);
             style.spacing.button_padding = egui::vec2(14.0, 7.0);
             style.spacing.interact_size.y = 30.0;
+            // Dialogs: room around their text and buttons.
+            style.spacing.window_margin = egui::Margin::same(PAD);
 
             let v = &mut style.visuals;
             v.panel_fill = p.bg;

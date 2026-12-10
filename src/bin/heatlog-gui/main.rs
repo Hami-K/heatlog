@@ -173,6 +173,7 @@ pub enum Page {
 }
 
 /// Where a click on a page asks to go.
+#[derive(Clone)]
 pub enum Nav {
     Page(Page),
     /// A recording's report.
@@ -354,9 +355,14 @@ pub struct App {
     /// page can re-scan on a timer without doing it every frame.
     last_probe: Instant,
     pub install_error: Option<String>,
-    /// "Saved", and the settings it was said about: editing them again
-    /// takes it away, rather than leaving it to vouch for new values.
-    pub settings_saved: Option<(Status, SettingsDraft)>,
+    /// The settings as last saved: the draft differs from it while
+    /// there are unsaved changes.
+    pub settings_base: SettingsDraft,
+    /// "Saved", shown briefly in the bar after saving.
+    pub settings_flash: Option<Status>,
+    /// Unsaved settings, and where the user was going: a page, or
+    /// closing (None).
+    unsaved_ask: Option<Option<Nav>>,
     install_rx: Option<Receiver<Result<(), String>>>,
     pub theme: theme::Choice,
     /// The Recordings page's search box and filter chip.
@@ -404,6 +410,9 @@ impl App {
             cmds,
             events,
             settings: SettingsDraft::from(&cfg),
+            settings_base: SettingsDraft::from(&cfg),
+            settings_flash: None,
+            unsaved_ask: None,
             confirm_delete: None,
             confirm_delete_all: false,
             update: None,
@@ -427,7 +436,6 @@ impl App {
             pending_close: false,
             last_probe: Instant::now(),
             install_error: None,
-            settings_saved: None,
             install_rx: None,
             theme,
             list_query: String::new(),
@@ -582,6 +590,10 @@ impl App {
         let to_tray = match (close, self.on_close) {
             (true, OnClose::Exit) if self.recording.is_none() => return false,
             (true, OnClose::Tray) => true,
+            (true, _) if self.settings_changed() => {
+                self.unsaved_ask = Some(None);
+                false
+            }
             (true, _) => {
                 self.close_ask = Some(close::Ask::new(self.on_close == OnClose::Exit));
                 false
@@ -624,9 +636,7 @@ impl App {
                 Ok(()) => {
                     self.on_close = choice;
                     self.settings.on_close = choice;
-                    if let Some((_, saved)) = &mut self.settings_saved {
-                        saved.on_close = choice;
-                    }
+                    self.settings_base.on_close = choice;
                 }
                 Err(e) => self.error = Some(format!("could not save the setting: {e:#}")),
             }
@@ -635,6 +645,19 @@ impl App {
             (heatlog::config::OnClose::Tray, Some(hwnd)) => self.hide_to_tray(hwnd),
             _ => self.exit(ctx),
         }
+    }
+
+    /// Whether the Settings page holds edits that are not saved.
+    pub fn settings_changed(&self) -> bool {
+        let draft = SettingsDraft {
+            new_game: String::new(),
+            ..self.settings.clone()
+        };
+        draft != self.settings_base
+    }
+
+    pub fn discard_settings(&mut self) {
+        self.settings = self.settings_base.clone();
     }
 
     pub fn save_settings(&mut self) {
@@ -660,8 +683,9 @@ impl App {
         self.on_close = self.settings.on_close;
         match heatlog::config::save(&cfg) {
             Ok(()) => {
-                self.settings_saved =
-                    Some((Status::new("Saved".to_string()), self.settings.clone()));
+                self.settings_flash = Some(Status::new("Saved".to_string()));
+                self.settings.new_game.clear();
+                self.settings_base = self.settings.clone();
                 self.send(worker::Cmd::Settings {
                     games: cfg.games,
                     interval_secs: cfg.interval_secs,
@@ -972,13 +996,10 @@ impl eframe::App for App {
             ctx.request_repaint_after(Duration::from_millis(120));
         }
         let now = Instant::now();
-        for status in [
-            self.status.as_ref(),
-            self.settings_saved.as_ref().map(|(s, _)| s),
-        ]
-        .into_iter()
-        .flatten()
-        .chain(self.view.as_ref().and_then(|v| v.export_status()))
+        for status in [self.status.as_ref(), self.settings_flash.as_ref()]
+            .into_iter()
+            .flatten()
+            .chain(self.view.as_ref().and_then(|v| v.export_status()))
         {
             if let Some(after) = status.repaint_in(now) {
                 ctx.request_repaint_after(after);
@@ -1019,6 +1040,9 @@ impl eframe::App for App {
                 if live {
                     // Stays put while the page scrolls under it.
                     overview::live_header(ui, self);
+                }
+                if self.view.is_none() && self.comparison.is_none() && self.page == Page::Settings {
+                    pages::settings_bar(ui, self);
                 }
                 // One scroll for whatever page is showing: without it a
                 // page taller than the window hides its own buttons.
@@ -1118,6 +1142,14 @@ impl App {
 
     /// Opens a page, or a recording's report.
     pub fn go(&mut self, nav: Nav) {
+        let leaving = self.page == Page::Settings
+            && self.view.is_none()
+            && self.comparison.is_none()
+            && !matches!(nav, Nav::Page(Page::Settings));
+        if leaving && self.settings_changed() {
+            self.unsaved_ask = Some(Some(nav));
+            return;
+        }
         match nav {
             Nav::Page(page) => {
                 self.page = page;
@@ -1208,6 +1240,26 @@ impl App {
 
     /// The update and "what's new" dialogs, drawn over the app.
     fn dialogs(&mut self, ctx: &egui::Context) {
+        if let Some(going) = &self.unsaved_ask {
+            let answer = close::unsaved(ctx);
+            if !matches!(answer, close::Unsaved::Nothing) {
+                let going = going.clone();
+                self.unsaved_ask = None;
+                match answer {
+                    close::Unsaved::Save => self.save_settings(),
+                    close::Unsaved::Discard => self.discard_settings(),
+                    _ => return,
+                }
+                // A failed save keeps the changes, so stay put.
+                if !self.settings_changed() {
+                    match going {
+                        Some(nav) => self.go(nav),
+                        None => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                    }
+                }
+            }
+            return; // one dialog at a time
+        }
         if let Some(ask) = &mut self.close_ask {
             match close::dialog(ctx, ask, self.recording.is_some()) {
                 close::Choice::Nothing => {}

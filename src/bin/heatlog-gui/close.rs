@@ -40,7 +40,7 @@ pub fn dialog(ctx: &egui::Context, ask: &mut Ask, recording: bool) -> Choice {
         .resizable(false)
         .collapsible(false)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-        .default_width(420.0)
+        .fixed_size([420.0, 0.0])
         .show(ctx, |ui| {
             ui.add_space(4.0);
             ui.label(
@@ -87,6 +87,46 @@ pub fn dialog(ctx: &egui::Context, ask: &mut Ask, recording: bool) -> Choice {
                 }
                 if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     choice = Choice::Cancel;
+                }
+            });
+        });
+    choice
+}
+
+/// What to do with unsaved settings before leaving the page or closing.
+pub enum Unsaved {
+    Nothing,
+    Save,
+    Discard,
+    Cancel,
+}
+
+pub fn unsaved(ctx: &egui::Context) -> Unsaved {
+    crate::updater::dim(ctx, "unsaved-dim");
+    let mut choice = Unsaved::Nothing;
+    egui::Window::new("unsaved")
+        .title_bar(false)
+        .resizable(false)
+        .collapsible(false)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .fixed_size([420.0, 0.0])
+        .show(ctx, |ui| {
+            ui.add_space(4.0);
+            ui.label(RichText::new("Save your settings?").font(font::heading(18.0)));
+            ui.add_space(8.0);
+            ui.label(RichText::new("Some settings were changed but not saved.").weak());
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                let save = egui::Button::new(RichText::new("Save").color(egui::Color32::WHITE))
+                    .fill(pal(ui).record);
+                if ui.add(save).clicked() {
+                    choice = Unsaved::Save;
+                }
+                if ui.button("Discard").clicked() {
+                    choice = Unsaved::Discard;
+                }
+                if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    choice = Unsaved::Cancel;
                 }
             });
         });
