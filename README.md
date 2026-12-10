@@ -57,7 +57,7 @@ temperatures, frame rate, verdict and activity, under a pattern that reads "In
 minutes"](docs/recordings-light.png)
 
 ![A session report: the GPU slowed itself down 8 times to avoid overheating,
-with average FPS, 1% low, stutters, peak temperatures and time slowed
+first after about 20 minutes, with average FPS, 1% low, stutters, peak temperatures and time slowed
 down](docs/report.png)
 
 ![Two recordings compared: before, 8 slowdowns and a 91 °C GPU peak; after,
