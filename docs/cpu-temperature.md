@@ -54,11 +54,13 @@ even if that is the other app. When neither does, the CPU page says so
 instead of showing nothing.
 
 Settings has an **Administrator rights** section for this: a button to
-restart heatlog elevated now, and a switch to have Windows always start it
-that way. The switch sets the same per-user compatibility flag as the
-Compatibility tab in heatlog's file properties, so it applies to every
-shortcut and survives updates; Windows still shows its permission prompt
-each time. Leave it off and heatlog behaves exactly as before.
+restart heatlog elevated now, and a switch to always start it that way.
+With the switch on, heatlog asks Windows for administrator rights each time
+it starts - from any shortcut, and when it starts with Windows too - and
+Windows shows its permission prompt. Say no and heatlog carries on without.
+Leave it off and heatlog behaves exactly as before. (Before 0.5.2 this was
+a compatibility flag on the exe, which Windows ignores for programs that
+start at sign-in; heatlog moves an existing flag over to the setting.)
 
 You can pin one source in Settings (or `temp_source` in the config file):
 `auto` uses the best one available, or name `pawnio`,

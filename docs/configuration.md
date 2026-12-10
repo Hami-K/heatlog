@@ -25,6 +25,14 @@ can be edited from the app's Settings page:
   suggest what caused a slowdown (see below)
 - `theme` - the app's colours: `system` follows Windows (default), or
   `light` / `dark`
+- `record_fps` - read frames per second through PresentMon when heatlog
+  runs as administrator (default true)
+- `heat_alerts` - a notification while recording when the CPU or GPU stays
+  at its heat limit (default true)
+- `tray` - closing or minimising the app keeps it in the notification area
+  (default false)
+- `always_admin` - heatlog asks Windows for administrator rights each time
+  it starts (default false)
 
 Sessions are JSON Lines files (`.jsonl`), one metadata line followed by one
 JSON object per sample, so a crash or kill loses at most the last sample.
