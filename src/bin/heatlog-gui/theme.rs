@@ -308,6 +308,8 @@ pub fn install(ctx: &egui::Context, choice: Choice) {
                 (TextStyle::Monospace, font::mono(13.0)),
             ]
             .into();
+            // Text is read, not selected: the I-beam belongs in text fields only.
+            style.interaction.selectable_labels = false;
             style.spacing.item_spacing = egui::vec2(10.0, 8.0);
             style.spacing.button_padding = egui::vec2(14.0, 7.0);
             style.spacing.interact_size.y = 30.0;
