@@ -166,6 +166,42 @@ pub fn set_fso_off(exe: &Path, on: bool) -> Result<()> {
 mod tests {
     use super::*;
 
+    /// Writes real HKCU values for a made-up exe and checks both are gone
+    /// afterwards. Run with APPDATA pointed at a scratch folder:
+    /// `cargo test --lib tweaks -- --ignored`
+    #[test]
+    #[ignore]
+    fn tweaks_round_trip_on_this_pc() {
+        let exe = Path::new(r"C:\heatlog-test\NotARealGame.exe");
+        let name = exe.to_string_lossy();
+        // A flag set by someone else must survive.
+        reg(&[
+            "add",
+            LAYERS_KEY,
+            "/v",
+            &name,
+            "/t",
+            "REG_SZ",
+            "/d",
+            "~ HIGHDPIAWARE",
+            "/f",
+        ])
+        .unwrap();
+        set_fso_off(exe, true).unwrap();
+        set_fast_gpu(exe, true).unwrap();
+        assert!(fso_off(exe) && on_fast_gpu(exe));
+        set_fso_off(exe, false).unwrap();
+        set_fast_gpu(exe, false).unwrap();
+        assert_eq!(
+            reg_value(LAYERS_KEY, &name).as_deref(),
+            Some("~ HIGHDPIAWARE")
+        );
+        assert_eq!(reg_value(GPU_KEY, &name), None);
+        assert!(changes().is_empty());
+        reg(&["delete", LAYERS_KEY, "/v", &name, "/f"]).unwrap();
+        assert_eq!(reg_value(LAYERS_KEY, &name), None);
+    }
+
     #[test]
     fn a_gpu_preference_keeps_the_values_other_settings() {
         assert_eq!(with_gpu_pref(None, Some(2)).unwrap(), "GpuPreference=2;");
