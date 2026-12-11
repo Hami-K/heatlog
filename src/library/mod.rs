@@ -4,10 +4,16 @@
 //! process is ever opened.
 
 mod launchers;
+pub mod saved;
 
 use std::path::{Path, PathBuf};
 
 pub use launchers::detect;
+
+/// The library as shown: detected games with what was saved applied.
+pub fn games() -> Vec<Game> {
+    saved::load().apply(detect())
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Launcher {
@@ -18,6 +24,8 @@ pub enum Launcher {
     Gog,
     Xbox,
     BattleNet,
+    /// Added by hand, from its program's name.
+    Added,
 }
 
 impl Launcher {
@@ -30,6 +38,7 @@ impl Launcher {
             Launcher::Gog => "GOG Galaxy",
             Launcher::Xbox => "Xbox",
             Launcher::BattleNet => "Battle.net",
+            Launcher::Added => "Added by you",
         }
     }
 }
