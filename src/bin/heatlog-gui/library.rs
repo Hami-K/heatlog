@@ -130,10 +130,14 @@ pub fn icon(ui: &mut Ui, texture: Option<&egui::TextureHandle>, size: f32) {
             ui.add(egui::Image::new(t).fit_to_exact_size(egui::vec2(size, size)));
         }
         None => {
-            ui.label(
-                RichText::new(icons::GAME_CONTROLLER)
-                    .size(size * 0.8)
-                    .color(pal(ui).muted),
+            // Same footprint as a real icon, so every row's text lines up.
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+            ui.painter().text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                icons::GAME_CONTROLLER,
+                egui::FontId::proportional(size * 0.8),
+                pal(ui).muted,
             );
         }
     }
