@@ -85,3 +85,84 @@ pub fn foreground() -> Option<(u32, bool)> {
         Some((pid, fullscreen))
     }
 }
+
+/// Background parts of Windows that own visible windows but are never
+/// what the user is playing.
+const SHELL: &[&str] = &[
+    "explorer.exe",
+    "ApplicationFrameHost.exe",
+    "TextInputHost.exe",
+    "SystemSettings.exe",
+    "ShellExperienceHost.exe",
+    "StartMenuExperienceHost.exe",
+    "SearchHost.exe",
+    "LockApp.exe",
+    "Widgets.exe",
+    "PhoneExperienceHost.exe",
+];
+
+/// The programs with a visible, titled, top-level window right now, by
+/// name, for "Pick from running". Names come from the process list; no
+/// process is opened.
+pub fn running_windows() -> Vec<String> {
+    use windows::Win32::Foundation::BOOL;
+    use windows::Win32::Foundation::{HWND, LPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindow, GetWindowLongW, GetWindowTextLengthW, GetWindowThreadProcessId,
+        IsWindowVisible, GWL_EXSTYLE, GW_OWNER, WS_EX_TOOLWINDOW,
+    };
+
+    unsafe extern "system" fn each(window: HWND, pids: LPARAM) -> BOOL {
+        // SAFETY: `pids` is the Vec passed below, alive for the whole
+        // EnumWindows call; the rest are read-only window queries.
+        unsafe {
+            let pids = &mut *(pids.0 as *mut Vec<u32>);
+            let tool = GetWindowLongW(window, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0 != 0;
+            let owned = GetWindow(window, GW_OWNER).is_ok_and(|o| !o.is_invalid());
+            if IsWindowVisible(window).as_bool()
+                && GetWindowTextLengthW(window) > 0
+                && !tool
+                && !owned
+            {
+                let mut pid = 0;
+                GetWindowThreadProcessId(window, Some(&mut pid));
+                if pid != 0 && !pids.contains(&pid) {
+                    pids.push(pid);
+                }
+            }
+        }
+        true.into()
+    }
+
+    let mut pids: Vec<u32> = Vec::new();
+    // SAFETY: the callback only touches `pids` while EnumWindows runs.
+    let _ = unsafe { EnumWindows(Some(each), LPARAM(&mut pids as *mut Vec<u32> as isize)) };
+    let pids: Vec<Pid> = pids.into_iter().map(Pid::from_u32).collect();
+    let mut sys = System::new();
+    sys.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&pids),
+        true,
+        sysinfo::ProcessRefreshKind::nothing(),
+    );
+    let mut names: Vec<String> = pids
+        .iter()
+        .filter_map(|pid| sys.process(*pid))
+        .map(|p| p.name().to_string_lossy().into_owned())
+        .filter(|n| {
+            !super::presentmon::not_a_game(n) && !SHELL.iter().any(|s| s.eq_ignore_ascii_case(n))
+        })
+        .collect();
+    names.sort_by_key(|n| n.to_lowercase());
+    names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+    names
+}
+
+#[cfg(test)]
+mod tests {
+    /// `cargo test -- --ignored --nocapture lists_running_windows`
+    #[test]
+    #[ignore]
+    fn lists_running_windows() {
+        println!("{:?}", super::running_windows());
+    }
+}

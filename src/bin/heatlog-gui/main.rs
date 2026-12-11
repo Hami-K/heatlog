@@ -317,6 +317,9 @@ pub struct App {
     pub hint: Option<String>,
     pub recordings: recordings::Recordings,
     pub library: library::Library,
+    /// "Pick from running": the programs with windows, read when its menu
+    /// opens.
+    pub running_windows: Option<Vec<String>>,
     pub view: Option<Box<view::Loaded>>,
     /// Recordings ticked for comparison, while picking; then the two side by side.
     pub picking: Option<Vec<PathBuf>>,
@@ -467,6 +470,7 @@ impl App {
             error: None,
             hint: None,
             recordings: recordings::Recordings::load(&cc.egui_ctx),
+            running_windows: None,
             library: {
                 let mut library = library::Library::default();
                 library.load(&cc.egui_ctx);

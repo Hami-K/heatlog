@@ -13,8 +13,10 @@ asks whether to save or discard them:
   `%APPDATA%\heatlog\sessions`
 - `games` - **Your games**: process names for auto-record, which also name
   every recording and tell heatlog when you have alt-tabbed out of the game
-  (find the exact name in Task Manager's Details tab while the game is
-  running)
+  (in Settings, **Pick from Library** offers the games the
+  [Library](library.md) found, and **Pick from running** the programs with
+  a window open right now; or find the exact name in Task Manager's Details
+  tab while the game is running)
 - `lhm_url` - LibreHardwareMonitor web server endpoint
 - `temp_source` - where the CPU temperature comes from: `auto`, or one of
   `pawnio`, `librehardwaremonitor`, `hwinfo` to use only that one

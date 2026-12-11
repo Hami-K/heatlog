@@ -939,6 +939,63 @@ pub fn settings(ui: &mut egui::Ui, app: &mut App) -> Option<Nav> {
                     app.settings.new_game.clear();
                 }
             });
+            let mut picked = None;
+            ui.horizontal(|ui| {
+                let listed = |exe: &str| {
+                    app.settings
+                        .games
+                        .iter()
+                        .any(|g| g.eq_ignore_ascii_case(exe))
+                };
+                ui.menu_button(
+                    format!("{} Pick from Library", icons::GAME_CONTROLLER),
+                    |ui| {
+                        let choices: Vec<_> = app
+                            .library
+                            .games
+                            .iter()
+                            .filter_map(|g| Some((g.name.as_str(), g.exe.as_deref()?)))
+                            .filter(|(_, exe)| !listed(exe))
+                            .collect();
+                        if choices.is_empty() {
+                            ui.label(kit::muted(
+                                ui,
+                                "Every game the Library knows is listed already.",
+                            ));
+                        }
+                        for (name, exe) in choices {
+                            if ui.button(format!("{name}  ({exe})")).clicked() {
+                                picked = Some(exe.to_string());
+                                ui.close_menu();
+                            }
+                        }
+                    },
+                );
+                let menu =
+                    ui.menu_button(format!("{} Pick from running", icons::APP_WINDOW), |ui| {
+                        let running = app
+                            .running_windows
+                            .get_or_insert_with(heatlog::sensors::focus::running_windows);
+                        let choices: Vec<&String> =
+                            running.iter().filter(|exe| !listed(exe)).collect();
+                        if choices.is_empty() {
+                            ui.label(kit::muted(ui, "Start the game, then look here again."));
+                        }
+                        for exe in choices {
+                            if ui.button(exe).clicked() {
+                                picked = Some(exe.clone());
+                                ui.close_menu();
+                            }
+                        }
+                    });
+                // Read again each time the menu opens, not every frame.
+                if menu.inner.is_none() {
+                    app.running_windows = None;
+                }
+            });
+            if let Some(exe) = picked {
+                app.settings.games.push(exe);
+            }
         });
         ui.add_space(GAP);
 
