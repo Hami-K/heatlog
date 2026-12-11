@@ -94,10 +94,11 @@ const SETTINGS_STEPS: &[Step] = &[
         go: Go::Do(
             |app| {
                 app.go(Nav::Page(Page::Settings));
+                app.settings_tab = crate::pages::SettingsTab::Recording;
                 app.settings.record_fps = !app.settings.record_fps;
                 app.settings.on_close = heatlog::config::OnClose::Tray;
             },
-            900.0,
+            0.0,
         ),
         settle: 2.0,
     },
@@ -157,7 +158,27 @@ const LIBRARY_STEPS: &[Step] = &[
     Step {
         file: "library-settings",
         dark: true,
-        go: Go::Do(|app| app.go(Nav::Page(Page::Settings)), 380.0),
+        go: Go::Do(
+            |app| {
+                app.go(Nav::Page(Page::Settings));
+                app.settings_tab = crate::pages::SettingsTab::Games;
+            },
+            0.0,
+        ),
+        settle: 2.0,
+    },
+    Step {
+        file: "library-hidden",
+        dark: false,
+        // In memory only: the scratch library.json is left as it was.
+        go: Go::Do(
+            |app| {
+                app.go(Nav::Page(Page::Library));
+                let game = app.library.games.remove(0);
+                app.library.hidden.push(game);
+            },
+            700.0,
+        ),
         settle: 2.0,
     },
 ];

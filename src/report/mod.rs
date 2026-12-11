@@ -1005,6 +1005,54 @@ mod tests {
         }
     }
 
+    /// "Program not known yet: play it once", end to end: a recording with
+    /// the game fullscreen in front names its program, and the Library
+    /// learns it from the game's folder.
+    #[test]
+    fn a_recording_teaches_the_library_a_games_program() {
+        use crate::library::{saved::Saved, Game, Launcher};
+        let dir = std::env::temp_dir().join(format!("heatlog-learn-{}", std::process::id()));
+        let f1 = dir.join("F1 25");
+        std::fs::create_dir_all(f1.join("bin")).unwrap();
+        std::fs::write(f1.join("bin").join("F1_25.exe"), b"").unwrap();
+        std::fs::write(f1.join("EasyAntiCheat_EOS_Setup.exe"), b"").unwrap();
+        let games = vec![Game {
+            name: "F1 25".into(),
+            launcher: Launcher::Steam,
+            dir: f1.clone(),
+            exe: None,
+        }];
+        let recorded = |apps: &[&str]| {
+            session(
+                apps.iter()
+                    .enumerate()
+                    .map(|(i, app)| Sample {
+                        front: (!app.is_empty()).then(|| front(app, false)).flatten(),
+                        ..sample(i as i64, 60, &[], 50.0, 4000)
+                    })
+                    .collect(),
+            )
+        };
+
+        // Fullscreen for most of the recording: learned.
+        let played = recorded(&["", "F1_25.exe", "F1_25.exe", "F1_25.exe", "F1_25.exe"]);
+        let (app, listed) = game_of(&played).unwrap();
+        assert_eq!((app.as_str(), listed), ("F1_25.exe", false));
+        let mut saved = Saved::default();
+        assert!(saved.learn(&games, &app));
+        assert_eq!(
+            saved.apply(games.clone())[0].exe.as_deref(),
+            Some("F1_25.exe")
+        );
+
+        // In front for under half of it, or a program from elsewhere: nothing.
+        let brief = recorded(&["", "", "", "F1_25.exe", "F1_25.exe"]);
+        assert_eq!(game_of(&brief), None);
+        let mut saved = Saved::default();
+        assert!(!saved.learn(&games, "chrome.exe"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     fn front(app: &str, listed: bool) -> Option<crate::sensors::focus::Front> {
         Some(crate::sensors::focus::Front {
             app: app.into(),

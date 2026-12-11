@@ -244,15 +244,7 @@ pub fn session_view(ui: &mut Ui, loaded: &mut Loaded) -> Action {
     let title = names::session_title(s.game.as_deref());
     kit::page_header(ui, &title, &subtitle, 330.0, |ui| {
         if loaded.confirm_delete {
-            let p = pal(ui);
-            if ui
-                .add(
-                    egui::Button::new(RichText::new("Delete").color(Color32::WHITE))
-                        .fill(p.record)
-                        .min_size(egui::vec2(0.0, 36.0)),
-                )
-                .clicked()
-            {
+            if kit::primary_button(ui, "Delete", egui::vec2(0.0, 36.0)).clicked() {
                 action = Action::Delete(loaded.path.clone());
             }
             if kit::outline_button(ui, "Cancel").clicked() {
@@ -763,9 +755,6 @@ fn slowdown_list(ui: &mut Ui, loaded: &mut Loaded) {
                     })
                     .response
                     .interact(Sense::click());
-                if head.hovered() {
-                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                }
                 if head.clicked() {
                     toggle = Some(i);
                 }

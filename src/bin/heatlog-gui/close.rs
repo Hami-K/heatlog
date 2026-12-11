@@ -117,9 +117,7 @@ pub fn unsaved(ctx: &egui::Context) -> Unsaved {
             ui.label(RichText::new("Some settings were changed but not saved.").weak());
             ui.add_space(12.0);
             ui.horizontal(|ui| {
-                let save = egui::Button::new(RichText::new("Save").color(egui::Color32::WHITE))
-                    .fill(pal(ui).record);
-                if ui.add(save).clicked() {
+                if crate::kit::primary_button(ui, "Save", egui::Vec2::ZERO).clicked() {
                     choice = Unsaved::Save;
                 }
                 if ui.button("Discard").clicked() {

@@ -158,11 +158,8 @@ pub fn show(ui: &mut Ui, chart: &Chart) -> Option<usize> {
             font::semibold(12.0),
             egui::Color32::WHITE,
         );
-        if hovered {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            if response.clicked() {
-                clicked = Some(*n);
-            }
+        if hovered && response.clicked() {
+            clicked = Some(*n);
         }
     }
 

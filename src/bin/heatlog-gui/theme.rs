@@ -336,24 +336,59 @@ pub fn install(ctx: &egui::Context, choice: Choice) {
             // egui draws weak text halfway between the text colour and
             // this fill, so this is the fill that lands it on `muted`.
             w.noninteractive.weak_bg_fill = mirror(p.text, p.muted);
-            for (state, fill) in [
-                (&mut w.inactive, p.raised),
-                (&mut w.hovered, p.border),
-                (&mut w.active, p.border),
-                (&mut w.open, p.raised),
-            ] {
-                state.bg_fill = fill;
-                state.weak_bg_fill = fill;
-                state.bg_stroke = Stroke::new(1.0_f32, p.border);
+            button_states(w, p, p.raised, p.border);
+            for state in [&mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
                 state.fg_stroke = Stroke::new(1.0_f32, p.text);
                 state.rounding = Rounding::same(CONTROL_ROUNDING);
-                state.expansion = 0.0;
             }
             w.noninteractive.rounding = Rounding::same(CONTROL_ROUNDING);
-            w.inactive.fg_stroke = Stroke::new(1.0_f32, p.text);
         });
     }
     choice.apply(ctx);
+}
+
+/// How far a hovered button is drawn beyond its own edges, in points.
+pub const HOVER_GROW: f32 = 1.5;
+
+/// Every button's looks, in one place. Hover tints it and draws it a little
+/// bigger (egui's expansion: only the painting grows, so nothing beside it
+/// moves); a press darkens it, back at its own size. Disabled buttons get
+/// no hover or press from egui and are drawn faded.
+pub fn button_states(w: &mut egui::style::Widgets, p: &Palette, fill: Color32, stroke: Color32) {
+    let (hover, press) = hover_press(p, fill);
+    for (state, fill, grow) in [
+        (&mut w.inactive, fill, 0.0),
+        (&mut w.hovered, hover, HOVER_GROW),
+        (&mut w.active, press, 0.0),
+        (&mut w.open, hover, 0.0),
+    ] {
+        state.bg_fill = fill;
+        state.weak_bg_fill = fill;
+        state.bg_stroke = Stroke::new(1.0_f32, stroke);
+        state.expansion = grow;
+    }
+}
+
+fn hover_press(p: &Palette, fill: Color32) -> (Color32, Color32) {
+    // A button with no fill of its own (a trash can) lights up raised.
+    if fill.a() == 0 {
+        (p.raised, p.border)
+    } else {
+        (lerp(fill, p.text, 0.10), lerp(fill, Color32::BLACK, 0.15))
+    }
+}
+
+/// The same looks for a button painted by hand: its fill now, and how far
+/// to draw it beyond its rect.
+pub fn painted_look(p: &Palette, fill: Color32, response: &egui::Response) -> (Color32, f32) {
+    let (hover, press) = hover_press(p, fill);
+    if response.is_pointer_button_down_on() {
+        (press, 0.0)
+    } else if response.hovered() {
+        (hover, HOVER_GROW)
+    } else {
+        (fill, 0.0)
+    }
 }
 
 /// The colour that sits as far beyond `mid` as `from` sits before it.

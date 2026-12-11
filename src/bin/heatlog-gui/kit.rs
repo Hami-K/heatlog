@@ -304,6 +304,18 @@ pub fn segmented<T: Copy + PartialEq>(
     current: T,
     width: f32,
 ) -> Option<T> {
+    segmented_marked(ui, options, current, width, &[])
+}
+
+/// `segmented` with a red dot on each option `marked` true, as on a
+/// Settings tab holding unsaved changes.
+pub fn segmented_marked<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    options: &[(T, &str)],
+    current: T,
+    width: f32,
+    marked: &[bool],
+) -> Option<T> {
     let p = pal(ui);
     let height = 34.0;
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), Sense::hover());
@@ -340,11 +352,12 @@ pub fn segmented<T: Copy + PartialEq>(
             },
             if selected { p.text } else { p.muted },
         );
+        if marked.get(i).copied().unwrap_or(false) {
+            let at = egui::pos2(seg.right() - 10.0, seg.top() + 8.0);
+            ui.painter().circle_filled(at, 3.5, p.record);
+        }
         if response.clicked() && !selected {
             picked = Some(*value);
-        }
-        if response.hovered() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
     }
     picked
@@ -369,7 +382,9 @@ pub fn toggle(ui: &mut Ui, on: &mut bool, enabled: bool) -> Response {
         (true, false) => p.green.gamma_multiply(0.5),
         (false, _) => p.border,
     };
-    ui.painter().rect_filled(rect, rect.height() / 2.0, track);
+    let (track, grow) = theme::painted_look(p, track, &response);
+    ui.painter()
+        .rect_filled(rect.expand(grow), rect.height() / 2.0 + grow, track);
     let x = if *on {
         rect.right() - rect.height() / 2.0
     } else {
@@ -380,34 +395,83 @@ pub fn toggle(ui: &mut Ui, on: &mut bool, enabled: bool) -> Response {
         rect.height() / 2.0 - 3.0,
         Color32::WHITE,
     );
-    if enabled && response.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
     response
+}
+
+/// Adds `button` with the shared hover, press and disabled looks
+/// (theme::button_states) on its own fill and outline.
+fn styled(ui: &mut Ui, button: egui::Button, fill: Color32, stroke: Color32) -> Response {
+    let p = pal(ui);
+    ui.scope(|ui| {
+        theme::button_states(&mut ui.visuals_mut().widgets, p, fill, stroke);
+        ui.add(button)
+    })
+    .inner
 }
 
 /// A plain bordered button on the card colour.
 pub fn outline_button(ui: &mut Ui, text: impl Into<egui::WidgetText>) -> Response {
     let p = pal(ui);
-    ui.add(
-        egui::Button::new(text)
-            .fill(p.card)
-            .stroke(Stroke::new(1.0_f32, p.border))
-            .min_size(egui::vec2(0.0, 36.0)),
+    let button = egui::Button::new(text).min_size(egui::vec2(0.0, 36.0));
+    styled(ui, button, p.card, p.border)
+}
+
+/// The one red button of a place: Save, Delete, Stop, Update now.
+pub fn primary_button(ui: &mut Ui, text: &str, min_size: egui::Vec2) -> Response {
+    let p = pal(ui);
+    let button = egui::Button::new(RichText::new(text).color(Color32::WHITE)).min_size(min_size);
+    styled(ui, button, p.record, p.record)
+}
+
+/// A button with no outline until the pointer is on it, for small actions
+/// inside a row such as a trash can.
+pub fn quiet_button(ui: &mut Ui, text: impl Into<egui::WidgetText>) -> Response {
+    styled(
+        ui,
+        egui::Button::new(text),
+        Color32::TRANSPARENT,
+        Color32::TRANSPARENT,
     )
+}
+
+/// A one-line text box with room round its text, as tall as a button.
+pub fn text_field(ui: &mut Ui, text: &mut String, hint: &str, width: f32) -> Response {
+    ui.add(
+        egui::TextEdit::singleline(text)
+            .hint_text(hint)
+            .desired_width(width)
+            .min_size(egui::vec2(0.0, 36.0))
+            .vertical_align(egui::Align::Center)
+            .margin(egui::vec2(12.0, 6.0)),
+    )
+}
+
+/// A dropdown: `placeholder` and a down arrow on a field-like button, and
+/// the choices `add` puts in a menu under it.
+pub fn dropdown<R>(
+    ui: &mut Ui,
+    placeholder: &str,
+    width: f32,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> egui::InnerResponse<Option<R>> {
+    let p = pal(ui);
+    let button = egui::Button::new(RichText::new(placeholder).color(p.muted))
+        .shortcut_text(RichText::new(egui_phosphor::regular::CARET_DOWN).color(p.muted))
+        .min_size(egui::vec2(width, 36.0));
+    ui.scope(|ui| {
+        theme::button_states(&mut ui.visuals_mut().widgets, p, p.raised, p.border);
+        egui::menu::menu_custom_button(ui, button, add)
+    })
+    .inner
 }
 
 /// A text-only button in the accent colour, for "All recordings".
 pub fn link(ui: &mut Ui, text: &str) -> Response {
     let p = pal(ui);
-    let response = ui.add(
-        egui::Button::new(RichText::new(text).font(font::medium(14.0)).color(p.accent))
-            .frame(false),
-    );
-    if response.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    response
+    quiet_button(
+        ui,
+        RichText::new(text).font(font::medium(14.0)).color(p.accent),
+    )
 }
 
 // ----------------------------------------------------------------- bars

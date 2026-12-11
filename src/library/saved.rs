@@ -87,6 +87,20 @@ impl Saved {
         games
     }
 
+    /// The detected games the user hid.
+    pub fn hidden_of(&self, detected: &[Game]) -> Vec<Game> {
+        detected
+            .iter()
+            .filter(|g| self.hidden.iter().any(|h| same(h, &g.dir)))
+            .cloned()
+            .collect()
+    }
+
+    /// Shows a hidden game again, however many times it was hidden.
+    pub fn unhide(&mut self, dir: &Path) {
+        self.hidden.retain(|h| !same(h, dir));
+    }
+
     /// The user's answer to "which program is the game?".
     pub fn choose(&mut self, dir: &Path, exe: &str) {
         self.confirmed.retain(|(d, _)| !same(d, dir));
@@ -145,6 +159,7 @@ mod tests {
         assert!(!saved.learn(&detected, "chrome.exe"));
         assert!(saved.learn(&detected, "acs.exe"));
 
+        assert_eq!(saved.hidden_of(&detected), [detected[1].clone()]);
         let games = saved.apply(detected);
         let names: Vec<(&str, Option<&str>, Launcher)> = games
             .iter()
@@ -157,6 +172,11 @@ mod tests {
                 ("GTA IV", Some("GTAIV.exe"), Launcher::Added),
             ]
         );
+
+        // Hidden twice by a double click, shown again by one Unhide.
+        saved.hidden.push(tool.clone());
+        saved.unhide(&tool);
+        assert!(saved.hidden.is_empty());
         std::fs::remove_dir_all(&dir).ok();
     }
 }

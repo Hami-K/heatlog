@@ -132,15 +132,14 @@ fn record_button(ui: &mut Ui, app: &App) -> bool {
         Sense::click()
     };
     let (rect, response) = ui.allocate_exact_size(size, sense);
-    let fill = if response.hovered() {
-        theme::lerp(p.record, Color32::BLACK, 0.12)
-    } else if updating {
+    let base = if updating {
         p.record.gamma_multiply(0.5)
     } else {
         p.record
     };
+    let (fill, grow) = theme::painted_look(p, base, &response);
     let painter = ui.painter();
-    painter.rect_filled(rect, 10.0, fill);
+    painter.rect_filled(rect.expand(grow), 10.0, fill);
     let dot = egui::pos2(rect.left() + 26.0, rect.center().y);
     match app.recording {
         None => {
@@ -175,7 +174,6 @@ fn record_button(ui: &mut Ui, app: &App) -> bool {
     let response = if updating {
         response.on_hover_text("Finishing the update first")
     } else {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         response
     };
     response.clicked()

@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
 
-use eframe::egui::{self, RichText, Ui};
+use eframe::egui::{self, RichText, Sense, Ui};
 use egui_phosphor::regular as icons;
 
 use heatlog::library::{self, saved, Game, Launcher};
@@ -16,7 +16,8 @@ use crate::theme::{font, pal, GAP};
 use crate::{App, Nav};
 
 /// The games, and each one's icon if its program had one.
-type Found = (Vec<Game>, Vec<Option<exe_icon::Pixels>>);
+/// The games to list, the hidden ones, and the icons of both in that order.
+type Found = (Vec<Game>, Vec<Game>, Vec<Option<exe_icon::Pixels>>);
 
 #[derive(Default)]
 pub struct Library {
@@ -25,8 +26,8 @@ pub struct Library {
     pub icons: std::collections::HashMap<String, egui::TextureHandle>,
     rx: Option<Receiver<Found>>,
     pub loaded: bool,
-    /// How many games are hidden, for "Show them again".
-    hidden: usize,
+    /// Detected games the user hid, listed under "Hidden games".
+    pub hidden: Vec<Game>,
     /// The game whose page is open, by name.
     pub open: Option<String>,
     adding: bool,
@@ -64,43 +65,60 @@ impl Library {
     /// Reads the launchers' records off the UI thread: it starts `reg`
     /// a few times, which takes a moment.
     pub fn load(&mut self, ctx: &egui::Context) {
+        self.scan(ctx, None);
+    }
+
+    /// Learns a game's program from one seen running, saves it, and reads
+    /// the library again. It reads the launchers itself rather than using
+    /// the list in memory, which is empty until the Library is opened.
+    pub fn learn(&mut self, running: &str, ctx: &egui::Context) {
+        self.scan(ctx, Some(running.to_string()));
+    }
+
+    fn scan(&mut self, ctx: &egui::Context, running: Option<String>) {
         let (tx, rx) = mpsc::channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let games = library::games();
+            let detected = library::detect();
+            let mut saved = saved::load();
+            if let Some(running) = running {
+                if saved.learn(&saved.apply(detected.clone()), &running) {
+                    let _ = saved::save(&saved);
+                }
+            }
+            let hidden = saved.hidden_of(&detected);
+            let games = saved.apply(detected);
             let icons = games
                 .iter()
+                .chain(&hidden)
                 .map(|g| library::exe_path(g).and_then(|exe| exe_icon::of_exe(&exe)))
                 .collect();
-            let _ = tx.send((games, icons));
+            let _ = tx.send((games, hidden, icons));
             ctx.request_repaint();
         });
         self.rx = Some(rx);
         self.loaded = false;
     }
 
+    /// Starts reading the launchers' records unless that is done or under way.
+    pub fn load_once(&mut self, ctx: &egui::Context) {
+        if !self.loaded && self.rx.is_none() {
+            self.load(ctx);
+        }
+    }
+
     pub fn drain(&mut self, ctx: &egui::Context) {
-        if let Some((games, icons)) = self.rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+        if let Some((games, hidden, icons)) = self.rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.icons = games
                 .iter()
+                .chain(&hidden)
                 .zip(icons)
                 .filter_map(|(g, icon)| Some((g.name.clone(), texture(ctx, &g.name, icon?))))
                 .collect();
             self.games = games;
-            let mut hidden = saved::load().hidden;
-            hidden.sort();
-            hidden.dedup();
-            self.hidden = hidden.len();
+            self.hidden = hidden;
             self.loaded = true;
             self.rx = None;
-        }
-    }
-
-    /// Learns a game's program from one seen running, and saves it.
-    pub fn learn(&mut self, running: &str, ctx: &egui::Context) {
-        let mut saved = saved::load();
-        if saved.learn(&self.games, running) && saved::save(&saved).is_ok() {
-            self.load(ctx);
         }
     }
 
@@ -158,9 +176,7 @@ fn in_games(app: &App, exe: &str) -> bool {
 }
 
 pub fn library(ui: &mut Ui, app: &mut App) -> Option<Nav> {
-    if !app.library.loaded && app.library.rx.is_none() {
-        app.library.load(ui.ctx());
-    }
+    app.library.load_once(ui.ctx());
     if let Some(name) = app.library.open.clone() {
         if let Some(game) = app.library.games.iter().find(|g| g.name == name).cloned() {
             return game_page(ui, app, &game);
@@ -198,12 +214,16 @@ pub fn library(ui: &mut Ui, app: &mut App) -> Option<Nav> {
             ));
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut app.library.new_name).hint_text("GTA IV"));
-                ui.add(egui::TextEdit::singleline(&mut app.library.new_exe).hint_text("GTAIV.exe"));
+                kit::text_field(ui, &mut app.library.new_name, "GTA IV", 220.0);
+                kit::text_field(ui, &mut app.library.new_exe, "GTAIV.exe", 220.0);
                 let name = app.library.new_name.trim().to_string();
                 let exe = app.library.new_exe.trim().to_string();
                 let ok = !name.is_empty() && exe.to_ascii_lowercase().ends_with(".exe");
-                if ui.add_enabled(ok, egui::Button::new("Add")).clicked() {
+                if ui
+                    .add_enabled_ui(ok, |ui| kit::outline_button(ui, "Add"))
+                    .inner
+                    .clicked()
+                {
                     let ctx = ui.ctx().clone();
                     app.error = app.library.change(&ctx, |s| {
                         s.added.push(saved::Added { name, exe });
@@ -230,7 +250,7 @@ pub fn library(ui: &mut Ui, app: &mut App) -> Option<Nav> {
                  Battle.net. Add a game by hand for any other launcher.",
             ));
         });
-        show_hidden(ui, app);
+        hidden_games(ui, app);
         return None;
     }
 
@@ -242,62 +262,66 @@ pub fn library(ui: &mut Ui, app: &mut App) -> Option<Nav> {
             if i > 0 {
                 ui.separator();
             }
-            ui.horizontal(|ui| {
-                icon(ui, app.library.icons.get(&game.name), 32.0);
-                ui.vertical(|ui| {
-                    let title = ui.add(
-                        egui::Label::new(
-                            RichText::new(&game.name)
-                                .font(font::semibold(15.0))
-                                .color(p.text),
-                        )
-                        .sense(egui::Sense::click()),
-                    );
-                    if title
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .clicked()
+            let (rect, _) =
+                ui.allocate_exact_size(egui::vec2(ui.available_width(), ROW_H), Sense::hover());
+            // The whole row opens the game. It is registered before the row's
+            // own switch and button, so those stay on top and get their clicks.
+            let row = ui.interact(rect, ui.id().with(("game", &game.name)), Sense::click());
+            if ui.rect_contains_pointer(rect) {
+                let fill = match row.is_pointer_button_down_on() {
+                    true => p.raised,
+                    false => p.raised.gamma_multiply(0.7),
+                };
+                ui.painter()
+                    .rect_filled(rect.expand2(egui::vec2(8.0, 0.0)), 6.0, fill);
+            }
+            if row.clicked() {
+                open = Some(game.name.clone());
+            }
+            let mut ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(rect)
+                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            );
+            icon(&mut ui, app.library.icons.get(&game.name), 32.0);
+            ui.vertical(|ui| {
+                ui.label(
+                    RichText::new(&game.name)
+                        .font(font::semibold(15.0))
+                        .color(p.text),
+                );
+                let program = match &game.exe {
+                    Some(exe) => exe.clone(),
+                    None => "Program not known yet: play it once".to_string(),
+                };
+                ui.label(kit::muted(
+                    ui,
+                    format!("{} · {program}", game.launcher.name()),
+                ));
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                // A hint that the row opens, not a button of its own.
+                ui.label(RichText::new(icons::CARET_RIGHT).size(18.0).color(p.muted));
+                let (hide_text, why) = match game.launcher {
+                    Launcher::Added => ("Remove", "Take this game out of the Library"),
+                    _ => ("Hide", "Not a game? Hide it from the Library"),
+                };
+                if kit::outline_button(ui, hide_text)
+                    .on_hover_text(why)
+                    .clicked()
+                {
+                    hide = Some(game.clone());
+                }
+                if let Some(exe) = &game.exe {
+                    let mut on = in_games(app, exe);
+                    if kit::toggle(ui, &mut on, true)
+                        .on_hover_text("Auto-record it, and name its recordings after it")
+                        .changed()
                     {
-                        open = Some(game.name.clone());
+                        toggle = Some((exe.clone(), on));
                     }
-                    let program = match &game.exe {
-                        Some(exe) => exe.clone(),
-                        None => "Program not known yet: play it once".to_string(),
-                    };
-                    ui.label(kit::muted(
-                        ui,
-                        format!("{} · {program}", game.launcher.name()),
-                    ));
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .button(icons::CARET_RIGHT)
-                        .on_hover_text("Open")
-                        .clicked()
-                    {
-                        open = Some(game.name.clone());
-                    }
-                    let (hide_text, why) = match game.launcher {
-                        Launcher::Added => ("Remove", "Take this game out of the Library"),
-                        _ => ("Hide", "Not a game? Hide it from the Library"),
-                    };
-                    if ui
-                        .add(egui::Button::new(kit::muted(ui, hide_text)).frame(false))
-                        .on_hover_text(why)
-                        .clicked()
-                    {
-                        hide = Some(game.clone());
-                    }
-                    if let Some(exe) = &game.exe {
-                        let mut on = in_games(app, exe);
-                        if kit::toggle(ui, &mut on, true)
-                            .on_hover_text("Auto-record it, and name its recordings after it")
-                            .changed()
-                        {
-                            toggle = Some((exe.clone(), on));
-                        }
-                        ui.label(kit::muted(ui, "Your games"));
-                    }
-                });
+                    ui.label(kit::muted(ui, "Your games"));
+                }
             });
         }
     });
@@ -315,34 +339,63 @@ pub fn library(ui: &mut Ui, app: &mut App) -> Option<Nav> {
             _ if s.hidden.contains(&game.dir) => {}
             _ => s.hidden.push(game.dir.clone()),
         });
-        // The rescan takes a few seconds: take it off the list now.
+        // The rescan takes a few seconds: move it across now.
         app.library.games.retain(|g| g.name != game.name);
         if game.launcher != Launcher::Added {
-            app.library.hidden += 1;
+            app.library.hidden.push(game);
+            app.library.hidden.sort_by_key(|g| g.name.to_lowercase());
         }
     }
-    show_hidden(ui, app);
+    hidden_games(ui, app);
     None
 }
 
-/// "N hidden · Show them again", the way back from Hide.
-fn show_hidden(ui: &mut Ui, app: &mut App) {
-    let n = app.library.hidden;
-    if n == 0 {
+const ROW_H: f32 = 48.0;
+
+/// "Hidden games (N)", folded away, each with its own Unhide.
+fn hidden_games(ui: &mut Ui, app: &mut App) {
+    if app.library.hidden.is_empty() {
         return;
     }
-    ui.add_space(GAP / 2.0);
-    ui.horizontal(|ui| {
-        ui.label(kit::muted(
-            ui,
-            format!("{n} hidden as not game{}", if n == 1 { "" } else { "s" }),
-        ));
-        if kit::link(ui, "Show them again").clicked() {
-            let ctx = ui.ctx().clone();
-            app.error = app.library.change(&ctx, |s| s.hidden.clear());
-            app.library.hidden = 0;
-        }
+    let p = pal(ui);
+    let mut unhide = None;
+    ui.add_space(GAP);
+    egui::CollapsingHeader::new(
+        RichText::new(format!("Hidden games ({})", app.library.hidden.len()))
+            .font(font::semibold(15.0))
+            .color(p.text),
+    )
+    .id_salt("hidden-games")
+    .default_open(false)
+    .show(ui, |ui| {
+        kit::card(ui, |ui| {
+            for (i, game) in app.library.hidden.iter().enumerate() {
+                if i > 0 {
+                    ui.separator();
+                }
+                ui.horizontal(|ui| {
+                    icon(ui, app.library.icons.get(&game.name), 24.0);
+                    ui.label(RichText::new(&game.name).color(p.text));
+                    ui.label(kit::muted(ui, game.launcher.name()));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if kit::outline_button(ui, "Unhide")
+                            .on_hover_text("Show it in the Library again")
+                            .clicked()
+                        {
+                            unhide = Some(i);
+                        }
+                    });
+                });
+            }
+        });
     });
+    if let Some(i) = unhide {
+        let game = app.library.hidden.remove(i);
+        let ctx = ui.ctx().clone();
+        app.error = app.library.change(&ctx, |s| s.unhide(&game.dir));
+        app.library.games.push(game);
+        app.library.games.sort_by_key(|g| g.name.to_lowercase());
+    }
 }
 
 fn game_page(ui: &mut Ui, app: &mut App, game: &Game) -> Option<Nav> {

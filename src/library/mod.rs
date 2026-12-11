@@ -10,11 +10,6 @@ use std::path::{Path, PathBuf};
 
 pub use launchers::detect;
 
-/// The library as shown: detected games with what was saved applied.
-pub fn games() -> Vec<Game> {
-    saved::load().apply(detect())
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Launcher {
     Steam,

@@ -370,6 +370,7 @@ pub struct App {
     /// The settings as last saved: the draft differs from it while
     /// there are unsaved changes.
     pub settings_base: SettingsDraft,
+    pub settings_tab: pages::SettingsTab,
     /// "Saved", shown briefly in the bar after saving.
     pub settings_flash: Option<Status>,
     /// Unsaved settings, and where the user was going: a page, or
@@ -426,6 +427,7 @@ impl App {
             events,
             settings: SettingsDraft::from(&cfg),
             settings_base: SettingsDraft::from(&cfg),
+            settings_tab: Default::default(),
             settings_flash: None,
             unsaved_ask: None,
             game_offer: None,
@@ -1117,9 +1119,9 @@ impl eframe::App for App {
                     // Stays put while the page scrolls under it.
                     overview::live_header(ui, self);
                 }
-                if self.view.is_none() && self.comparison.is_none() && self.page == Page::Settings {
-                    pages::settings_bar(ui, self);
-                }
+                let settings_open =
+                    self.view.is_none() && self.comparison.is_none() && self.page == Page::Settings;
+                let panel = ui.max_rect();
                 // One scroll for whatever page is showing: without it a
                 // page taller than the window hides its own buttons.
                 // Each page keeps its own scroll position; one shared
@@ -1140,10 +1142,42 @@ impl eframe::App for App {
                     // Room for the scrollbar, so it never sits on a card.
                     ui.set_max_width(ui.available_width() - 12.0);
                     self.page_body(ui);
-                    ui.add_space(28.0);
+                    // Room to scroll the last card clear of the save bar.
+                    ui.add_space(if settings_open { 110.0 } else { 28.0 });
                 });
+                if settings_open {
+                    pages::settings_bar(ui, panel, self);
+                }
             });
+        focus_ring(ctx);
     }
+}
+
+/// A ring round whatever has keyboard focus. Tab moves focus between
+/// controls and Enter or Space presses the one ringed; a mouse click does
+/// not focus a button, so the ring shows only while using the keyboard
+/// (and on the text field being typed in).
+fn focus_ring(ctx: &egui::Context) {
+    let Some(response) = ctx
+        .memory(|m| m.focused())
+        .and_then(|id| ctx.read_response(id))
+    else {
+        return;
+    };
+    // Clipped to what is on screen: a control scrolled away gets no ring.
+    let rect = response.interact_rect;
+    if rect.width() < 2.0 || rect.height() < 2.0 {
+        return;
+    }
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::new("focus-ring"),
+    ));
+    painter.rect_stroke(
+        rect.expand(3.0),
+        theme::CONTROL_ROUNDING + 3.0,
+        egui::Stroke::new(2.0_f32, theme::pal_ctx(ctx).accent),
+    );
 }
 
 impl App {
@@ -1282,13 +1316,7 @@ impl App {
                     // running files.
                     let recording = self.recording.is_some();
                     ui.add_enabled_ui(!recording, |ui| {
-                        if ui
-                            .add(
-                                egui::Button::new(
-                                    RichText::new("Update now").color(Color32::WHITE),
-                                )
-                                .fill(p.record),
-                            )
+                        if kit::primary_button(ui, "Update now", egui::Vec2::ZERO)
                             .on_disabled_hover_text("Stop recording first")
                             .clicked()
                         {
@@ -1499,15 +1527,12 @@ impl App {
                 if let Some(game) = game {
                     kit::clipped(ui, kit::muted(ui, game));
                 }
-                stop = ui
-                    .add(
-                        egui::Button::new(
-                            RichText::new(format!("{}  Stop", icons::STOP)).color(Color32::WHITE),
-                        )
-                        .fill(p.record)
-                        .min_size(egui::vec2(ui.available_width(), 32.0)),
-                    )
-                    .clicked();
+                stop = kit::primary_button(
+                    ui,
+                    &format!("{}  Stop", icons::STOP),
+                    egui::vec2(ui.available_width(), 32.0),
+                )
+                .clicked();
             });
         if stop {
             self.send(worker::Cmd::Stop);
@@ -1616,9 +1641,6 @@ fn nav_item(ui: &mut egui::Ui, selected: bool, item: &NavItem) -> bool {
             theme::CONTROL_ROUNDING + 2.0,
             p.raised.gamma_multiply(0.6),
         );
-    }
-    if response.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     let graph_w = if item.graph.is_some() { 64.0 } else { 0.0 };
     let text_left = rect.left() + 46.0;

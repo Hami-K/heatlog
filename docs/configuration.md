@@ -3,19 +3,21 @@
 [Back to the README](../README.md)
 
 Settings live in `%APPDATA%\heatlog\config.toml`, created on first run, and
-can be edited from the app's Settings page. Changes there apply once you
-press **Save** in the bar at the top of the page; a red dot marks each
-changed setting until then, and leaving the page or closing heatlog first
-asks whether to save or discard them:
+can be edited from the app's Settings page, which is split into tabs
+(General, Your games, Recording, Sensors, Updates, Privacy & storage).
+Changes there apply once you press **Save** in the bar along the bottom of
+the page; a red dot marks each changed setting, and each tab holding one,
+until then, and leaving the page or closing heatlog first asks whether to
+save or discard them:
 
 - `interval_secs` - seconds between samples (default 1)
 - `sessions_dir` - where sessions are stored; defaults to
   `%APPDATA%\heatlog\sessions`
 - `games` - **Your games**: process names for auto-record, which also name
   every recording and tell heatlog when you have alt-tabbed out of the game
-  (in Settings, **Pick from Library** offers the games the
-  [Library](library.md) found, and **Pick from running** the programs with
-  a window open right now; or find the exact name in Task Manager's Details
+  (in Settings, **Choose a game from your library** offers the games the
+  [Library](library.md) found, and **Choose a running program** the
+  programs with a window open right now; or find the exact name in Task Manager's Details
   tab while the game is running)
 - `lhm_url` - LibreHardwareMonitor web server endpoint
 - `temp_source` - where the CPU temperature comes from: `auto`, or one of

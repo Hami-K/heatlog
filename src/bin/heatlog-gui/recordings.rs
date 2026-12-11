@@ -317,14 +317,7 @@ pub fn recordings(ui: &mut Ui, app: &mut App) {
     );
     kit::page_header(ui, "Recordings", &subtitle, 420.0, |ui| {
         if app.confirm_delete_all {
-            if ui
-                .add(
-                    egui::Button::new(RichText::new("Delete all").color(Color32::WHITE))
-                        .fill(p.record)
-                        .min_size(egui::vec2(0.0, 36.0)),
-                )
-                .clicked()
-            {
+            if kit::primary_button(ui, "Delete all", egui::vec2(0.0, 36.0)).clicked() {
                 app.delete_all_recordings(ui.ctx());
             }
             if kit::outline_button(ui, "Cancel").clicked() {
@@ -351,13 +344,11 @@ pub fn recordings(ui: &mut Ui, app: &mut App) {
             if count > 0 && kit::outline_button(ui, "Delete all").clicked() {
                 app.confirm_delete_all = true;
             }
-            ui.add(
-                egui::TextEdit::singleline(&mut app.list_query)
-                    .hint_text(format!("{}  Search recordings", icons::MAGNIFYING_GLASS))
-                    .desired_width(220.0)
-                    .min_size(egui::vec2(0.0, 36.0))
-                    .vertical_align(egui::Align::Center)
-                    .margin(egui::vec2(12.0, 6.0)),
+            kit::text_field(
+                ui,
+                &mut app.list_query,
+                &format!("{}  Search recordings", icons::MAGNIFYING_GLASS),
+                220.0,
             );
         }
     });
@@ -523,18 +514,14 @@ fn filter_chip(ui: &mut Ui, label: &str, selected: bool) -> egui::Response {
         .layout_no_wrap(label.to_string(), font::medium(14.0), text);
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(galley.size().x + 36.0, 36.0), Sense::click());
-    let fill = if response.hovered() && !selected {
-        p.raised
-    } else {
-        fill
+    let (fill, grow) = match selected {
+        true => (fill, 0.0),
+        false => theme::painted_look(p, fill, &response),
     };
     ui.painter()
-        .rect(rect, 18.0, fill, Stroke::new(1.0_f32, stroke));
+        .rect(rect.expand(grow), 18.0, fill, Stroke::new(1.0_f32, stroke));
     ui.painter()
         .galley(rect.center() - galley.size() / 2.0, galley, text);
-    if response.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
     response
 }
 
@@ -589,7 +576,6 @@ fn table_row(
             6.0,
             p.raised.gamma_multiply(0.7),
         );
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     if !last {
         ui.painter().line_segment(
@@ -685,10 +671,7 @@ fn table_row(
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
         child.label(RichText::new("Delete this recording?").color(p.text));
-        if child
-            .add(egui::Button::new(RichText::new("Delete").color(Color32::WHITE)).fill(p.record))
-            .clicked()
-        {
+        if kit::primary_button(&mut child, "Delete", egui::Vec2::ZERO).clicked() {
             action = RowAction::Delete;
         }
         if kit::outline_button(&mut child, "Cancel").clicked() {
@@ -745,10 +728,11 @@ fn table_row(
     let trash = Rect::from_center_size(egui::pos2(x + DELETE_W / 2.0, cy), egui::vec2(32.0, 32.0));
     // A child rather than `ui.put`: put moves the layout cursor to the
     // button, which would start the next row inside this one.
-    let trash_response = ui
-        .new_child(egui::UiBuilder::new().max_rect(trash))
-        .add(egui::Button::new(RichText::new(icons::TRASH).size(16.0).color(p.muted)).frame(false))
-        .on_hover_text("Delete this recording");
+    let trash_response = kit::quiet_button(
+        &mut ui.new_child(egui::UiBuilder::new().max_rect(trash)),
+        RichText::new(icons::TRASH).size(16.0).color(p.muted),
+    )
+    .on_hover_text("Delete this recording");
     if trash_response.clicked() {
         action = RowAction::AskDelete;
     } else if response.clicked() {
