@@ -22,10 +22,17 @@ its files.
 
 Anything else, such as the Rockstar Games Launcher, can be added by hand
 with **Add a game**: a name and the program's file name, which Task Manager
-shows (Details tab, Name column) while the game runs. **Hide** takes
-an entry that isn't a game off the list; **Hidden games**, under the list,
-shows each hidden one with an **Unhide** button. Click a game anywhere on
-its row to open its page.
+shows (Details tab, Name column) while the game runs.
+
+The page has two parts. **Your games** are cards with each game's
+recordings, when you last played it, its peak GPU temperature, the last
+verdict and an **Auto-record** switch; **Remove** takes a game out of Your
+games and leaves it in the Library. Every other game is under **Also on
+this PC**, with **Add to Your games**. Filters (All, Your games, Needs one
+play, Hidden) and a search box sit above both. **Hide** takes an entry
+that isn't a game off the list; **Hidden games**, at the bottom, shows each
+hidden one with an **Unhide** button. Click a game's card anywhere to open
+its page.
 
 ## Which program is the game
 
@@ -34,11 +41,11 @@ the game: Siege's `RainbowSix_BE.exe` starts BattlEye, which starts
 `RainbowSix.exe`; Fortnite's manifest names `FortniteBootstrapper.exe`. heatlog
 has a short list of such games, and otherwise takes the launcher's answer
 or the program Windows shows as the game's icon. When it still doesn't
-know, the game says "Program not known yet": record it once, and heatlog
+know, the game says "Play it once to finish setup": record it once, and heatlog
 finds the program it saw in front among the files in the game's folder. It
 compares names and files on disk only; it never opens the running game.
 
-The **Your games** switch on each game is the same list as in Settings:
+Your games is the same list as in Settings > Your games:
 auto-record starts when one of them opens, and recordings are named after
 it.
 

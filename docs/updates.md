@@ -29,12 +29,13 @@ keep working. The release's `heatlog-setup.exe` is only for a first
 install.
 
 v0.6.0 renamed heatlog's files: the app is now `heatlog.exe` and the
-command line `heatlog-cli.exe`. Swapping files by name cannot do that, so
-heatlog v0.5.4 updates to v0.6.0 by downloading its `heatlog-setup.exe`,
-checking it against the same checksum list and running it silently. The
-installer removes the old `heatlog-gui.exe`, points taskbar pins and
-shortcuts at `heatlog.exe` and starts it; "Start with Windows" follows on
-its first start. A standalone command line updates itself in place,
+command line `heatlog-cli.exe`. **To go from v0.5.4 or older to v0.6.0,
+download v0.6.0's `heatlog-setup.exe` and run it** rather than using the
+update prompt. v0.5.4's in-app update runs the same installer silently,
+but on a test PC it left the old `heatlog-gui.exe` behind next to the
+new one. The installer run by hand removes `heatlog-gui.exe`, points
+taskbar pins and shortcuts at `heatlog.exe`, and keeps your recordings
+and settings; "Start with Windows" follows on heatlog's first start. A standalone command line updates itself in place,
 keeping its own name. A standalone copy of the app (not installed with
 `heatlog-setup.exe`) cannot update itself to v0.6.0, because v0.6.0 comes
 only with the installer; the update dialog says so. From v0.6.0 on,

@@ -20,8 +20,10 @@ and nothing runs in the background: Windows applies the setting itself.
 - **What exactly it does**: the same switch in Windows Settings, the exact
   value with its current and new state, and when not to use it.
 
-**Already set** in place of a switch means Windows already has that setting.
-There is nothing for heatlog to change, so nothing for it to undo either.
+**Already set** next to a card's name means Windows already has that
+setting, so its switch is already on. You can still turn it off: heatlog
+changes it the other way and keeps what Windows had, so turning the card on
+again puts that back.
 
 ## The cards
 
@@ -32,11 +34,11 @@ There is nothing for heatlog to change, so nothing for it to undo either.
 | Game Bar background recording off | Recommended | Small to noticeable | `HKCU\...\GameDVR` `HistoricalCaptureEnabled` = 0 |
 | Sticky / Filter / Toggle Keys shortcut off | Recommended | Stops interruptions | the shortcut only; three separate cards |
 | Optimisations for windowed games | Optional | Varies | `SwapEffectUpgradeEnable=1` in `DirectXUserGlobalSettings` |
-| Hardware-accelerated GPU scheduling | Situational | Varies | `HKLM\...\GraphicsDrivers` `HwSchMode` = 2 (admin, restart) |
+| Hardware-accelerated GPU scheduling | Situational | Varies | `HKLM\...\GraphicsDrivers` `HwSchMode` = 2 (admin, restart). When the value isn't set, the driver decides, and heatlog asks it whether the setting is on |
 | Mouse acceleration off | Optional | Aim consistency, not FPS | Enhance pointer precision |
 | Shortest key repeat delay | Optional | Small, held keys only | the repeat delay; the rate stays |
 | Don't share updates with other PCs | Optional | Bandwidth only | Delivery Optimization `DownloadMode` = 0 (admin) |
-| Animation effects off | Optional | Desktop only | Windows' animation effects |
+| Animation effects off | Optional | Desktop only | The nine effects Settings > Accessibility > Visual effects > Animation effects switches, each put back on its own |
 | Transparency effects off | Optional | Desktop only | `EnableTransparency` = 0 |
 
 **Do not disturb while gaming** has no switch: Windows doesn't document
@@ -52,8 +54,8 @@ organization".
   back.
 - **Recommended** turns on the Recommended cards.
 - **Custom** is anything else.
-- **Check my PC** shows only the cards that would change something on this
-  PC right now.
+- **Check my PC** shows only the Recommended settings this PC doesn't have
+  yet, including ones it can't take right now, with the reason.
 
 Turning a card off puts back exactly what was there before. "Wasn't set"
 counts too: the value is deleted again. **Changes heatlog made** lists every

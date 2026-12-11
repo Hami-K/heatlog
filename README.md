@@ -19,8 +19,8 @@
   <p><a href="https://hami-k.github.io/heatlog/">hami-k.github.io/heatlog</a></p>
 </div>
 
-![heatlog's Overview: the CPU at 50 °C with 47 °C of headroom before it slows
-down at 97 °C, the GPU at 39 °C with 52 °C of headroom before 91 °C, and cards
+![heatlog's Overview: the CPU at 46 °C with 51 °C of headroom before it slows
+down at 97 °C, the GPU at 38 °C with 53 °C of headroom before 91 °C, and cards
 for CPU and GPU usage, speed, memory and GPU power](docs/overview-dark.png)
 
 - **Watches while you play**: CPU and GPU temperatures, clocks, power, fans,
@@ -31,12 +31,21 @@ for CPU and GPU usage, speed, memory and GPU power](docs/overview-dark.png)
 - **Stays out of the game**: designed to stay out of anti-cheat's way. It
   reads sensors and Windows' own frame events, never touches the game's
   process and draws no overlay.
+- **Knows your games**: the Library finds what Steam, Epic, Xbox and other
+  launchers installed, and gives each game a page with its recordings.
+- **Optimise, with a way back**: Windows settings that can help games, each
+  off until you turn it on, and each put back exactly when you turn it off.
 
 ## Download
 
 **[Download heatlog-setup.exe](https://github.com/Hami-K/heatlog/releases/latest)**
 from the latest release and run it. It installs for your user account only,
 with no admin prompt, and updates itself from inside the app afterwards.
+
+Coming from v0.5.4 or older? Run v0.6.0's `heatlog-setup.exe` instead of
+the update prompt: v0.6.0 renamed the app's files, and the in-app update
+from v0.5.4 can leave the old `heatlog-gui.exe` behind
+([why](docs/updates.md)).
 
 Windows SmartScreen may warn that the publisher is unknown, because the
 installer is not code-signed (a certificate costs money this project does not
@@ -64,9 +73,22 @@ down](docs/report.png)
 ![Two recordings compared: before, 8 slowdowns and a 91 °C GPU peak; after,
 no slowdowns, the GPU 8 °C cooler and 18 fps more in the 1% low](docs/compare.png)
 
-The Recordings, report and comparison screenshots use sample Rainbow Six
-sessions, generated to match this laptop's real readings (an i7-13700HX and
-an RTX 4060), so every feature shows at once. The Overview is live.
+![The Library: Counter-Strike 2 and Rainbow Six Siege in Your games, with
+their recordings, peak GPU temperature and an Auto-record switch, above the
+other games installed on this PC](docs/library-dark.png)
+
+![Rainbow Six Siege's page in the Library: six recordings averaging 185 fps,
+the GPU peaking at 91 °C, its recordings in a table and its per-game
+tweaks](docs/library-game.png)
+
+![The Optimise page: presets, a restore point option, and cards such as
+Power mode and Game Mode, each with its badge, impact and what it
+changes](docs/optimise-dark.png)
+
+The Recordings, report, comparison and game page screenshots use sample
+Rainbow Six sessions, generated to match this laptop's real readings (an
+i7-13700HX and an RTX 4060), so every feature shows at once. The Overview,
+Library and Optimise pages are live.
 
 ## Quick start
 
