@@ -107,6 +107,44 @@ pub fn owns(game: &Game, running: &str) -> bool {
     !crate::sensors::presentmon::not_a_game(running) && find_file(&game.dir, running, 4).is_some()
 }
 
+/// The programs in a game's folder that could be the game, for asking the
+/// user when heatlog can't tell: installers, uninstallers, crash
+/// reporters and launchers left out.
+pub fn candidates(game: &Game) -> Vec<String> {
+    const NOT: &[&str] = &[
+        "unins", "setup", "crash", "redist", "vcredist", "dxsetup", "report", "helper", "install",
+    ];
+    let mut found = Vec::new();
+    collect_exes(&game.dir, 3, &mut found);
+    found.retain(|n| {
+        let lower = n.to_ascii_lowercase();
+        !NOT.iter().any(|x| lower.contains(x))
+            && !NOT_THE_GAME.iter().any(|x| x.eq_ignore_ascii_case(n))
+            && !crate::sensors::presentmon::not_a_game(n)
+    });
+    found.sort_by_key(|n| n.to_lowercase());
+    found.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+    found
+}
+
+fn collect_exes(dir: &Path, depth: u32, out: &mut Vec<String>) {
+    if dir.as_os_str().is_empty() {
+        return;
+    }
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        match e.file_type() {
+            Ok(t) if t.is_dir() && depth > 0 => collect_exes(&e.path(), depth - 1, out),
+            Ok(t) if t.is_file() => {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if name.to_ascii_lowercase().ends_with(".exe") {
+                    out.push(name);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Where the game's program is on disk: Windows keys per-program settings
 /// by full path. None for a game added by hand, which has no folder.
 pub fn exe_path(game: &Game) -> Option<PathBuf> {
@@ -143,6 +181,9 @@ mod tests {
     #[ignore]
     fn lists_this_pcs_games() {
         for g in detect() {
+            if g.exe.is_none() {
+                println!("  candidates: {:?}", candidates(&g));
+            }
             println!(
                 "{:<16} {:<40} {:?}  {}",
                 g.launcher.name(),

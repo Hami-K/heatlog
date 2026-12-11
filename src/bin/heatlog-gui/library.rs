@@ -33,6 +33,9 @@ pub struct Library {
     /// The open game's tweaks, read from the registry once when its page
     /// opens rather than every frame.
     tweaks: Option<Tweaks>,
+    /// "Choose its program": the folder's programs, read when the menu
+    /// opens rather than every frame.
+    candidates: Option<Vec<String>>,
 }
 
 struct Tweaks {
@@ -332,8 +335,32 @@ fn game_page(ui: &mut Ui, app: &mut App, game: &Game) -> Option<Nav> {
                 ui.label(kit::muted(
                     ui,
                     "heatlog doesn't know which program this game runs as yet. Record it once \
-                     and it will find it in the game's folder.",
+                     and it will find it in the game's folder, or choose it here.",
                 ));
+                let mut chosen = None;
+                let menu = ui.menu_button("Choose its program", |ui| {
+                    let found = app
+                        .library
+                        .candidates
+                        .get_or_insert_with(|| library::candidates(game));
+                    if found.is_empty() {
+                        ui.label(kit::muted(ui, "No programs found in its folder."));
+                    }
+                    for exe in found.iter() {
+                        if ui.button(exe).clicked() {
+                            chosen = Some(exe.clone());
+                            ui.close_menu();
+                        }
+                    }
+                });
+                if menu.inner.is_none() {
+                    app.library.candidates = None;
+                }
+                if let Some(exe) = chosen {
+                    let ctx = ui.ctx().clone();
+                    let dir = game.dir.clone();
+                    app.error = app.library.change(&ctx, |s| s.choose(&dir, &exe));
+                }
             }
         }
     });

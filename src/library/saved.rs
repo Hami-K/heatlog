@@ -87,6 +87,12 @@ impl Saved {
         games
     }
 
+    /// The user's answer to "which program is the game?".
+    pub fn choose(&mut self, dir: &Path, exe: &str) {
+        self.confirmed.retain(|(d, _)| !same(d, dir));
+        self.confirmed.push((dir.to_path_buf(), exe.to_string()));
+    }
+
     /// Records the program a game was seen running as, for each game in
     /// `games` whose program was not known and whose folder holds `running`.
     /// True when anything was learned.
@@ -94,8 +100,7 @@ impl Saved {
         let mut learned = false;
         for g in games.iter().filter(|g| g.exe.is_none()) {
             if super::owns(g, running) {
-                self.confirmed.retain(|(d, _)| !same(d, &g.dir));
-                self.confirmed.push((g.dir.clone(), running.to_string()));
+                self.choose(&g.dir, running);
                 learned = true;
             }
         }
