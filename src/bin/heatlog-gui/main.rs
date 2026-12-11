@@ -9,6 +9,7 @@ mod close;
 mod compare;
 mod hold;
 mod kit;
+mod library;
 mod names;
 mod overview;
 mod pages;
@@ -167,6 +168,7 @@ pub enum Page {
     Cpu,
     Gpu,
     Memory,
+    Library,
     Recordings,
     Settings,
     /// CPU-temperature setup, reached from the Overview banner.
@@ -314,6 +316,7 @@ pub struct App {
     /// Something the user may want to act on, but not a failure.
     pub hint: Option<String>,
     pub recordings: recordings::Recordings,
+    pub library: library::Library,
     pub view: Option<Box<view::Loaded>>,
     /// Recordings ticked for comparison, while picking; then the two side by side.
     pub picking: Option<Vec<PathBuf>>,
@@ -464,6 +467,11 @@ impl App {
             error: None,
             hint: None,
             recordings: recordings::Recordings::load(&cc.egui_ctx),
+            library: {
+                let mut library = library::Library::default();
+                library.load(&cc.egui_ctx);
+                library
+            },
             view: None,
             picking: None,
             comparison: None,
@@ -655,17 +663,23 @@ impl App {
     /// Adds a program to Your games, saving only that: other unsaved
     /// edits on the Settings page stay unsaved.
     fn add_game(&mut self, game: String) {
+        self.set_game(game, true);
+    }
+
+    /// Adds a game to Your games, or takes it off, saving only that list.
+    pub fn set_game(&mut self, game: String, on: bool) {
         let mut cfg = heatlog::config::load_or_create().unwrap_or_default();
-        if !cfg.games.iter().any(|g| g.eq_ignore_ascii_case(&game)) {
-            cfg.games.push(game.clone());
-        }
+        let set = |list: &mut Vec<String>| {
+            list.retain(|g| !g.eq_ignore_ascii_case(&game));
+            if on {
+                list.push(game.clone());
+            }
+        };
+        set(&mut cfg.games);
         match heatlog::config::save(&cfg) {
             Ok(()) => {
-                for list in [&mut self.settings.games, &mut self.settings_base.games] {
-                    if !list.iter().any(|g| g.eq_ignore_ascii_case(&game)) {
-                        list.push(game.clone());
-                    }
-                }
+                set(&mut self.settings.games);
+                set(&mut self.settings_base.games);
                 if let Some(loaded) = &mut self.view {
                     loaded.offer_game = false;
                 }
@@ -674,7 +688,10 @@ impl App {
                     games: cfg.games,
                     interval_secs: cfg.interval_secs,
                 });
-                self.set_status(&format!("Added {game} to Your games."));
+                self.set_status(&match on {
+                    true => format!("Added {game} to Your games."),
+                    false => format!("Took {game} off Your games."),
+                });
             }
             Err(e) => self.error = Some(format!("could not save the setting: {e:#}")),
         }
@@ -853,9 +870,13 @@ impl App {
                         path.file_name().unwrap_or_default().to_string_lossy()
                     ));
                     self.recordings = recordings::Recordings::load(ctx);
-                    self.game_offer = heatlog::session::read(&path)
+                    let game = heatlog::session::read(&path)
                         .ok()
-                        .and_then(|s| heatlog::report::game_of(&s))
+                        .and_then(|s| heatlog::report::game_of(&s));
+                    if let Some((app, _)) = &game {
+                        self.library.learn(app, ctx);
+                    }
+                    self.game_offer = game
                         .filter(|(game, listed)| {
                             !listed
                                 && !self
@@ -929,6 +950,7 @@ impl eframe::App for App {
         self.pace_frame();
         self.drain_events(ctx);
         self.recordings.drain();
+        self.library.drain();
         #[cfg(feature = "shots")]
         if self.splash.is_none() {
             shots::tick(self, ctx);
@@ -1180,6 +1202,7 @@ impl App {
                 None
             }
             Page::Settings => pages::settings(ui, self),
+            Page::Library => library::library(ui, self),
         };
         if let Some(nav) = nav {
             self.go(nav);
@@ -1198,6 +1221,9 @@ impl App {
         }
         match nav {
             Nav::Page(page) => {
+                if page == Page::Library {
+                    self.library.open = None;
+                }
                 self.page = page;
                 self.view = None;
                 self.comparison = None;
@@ -1527,6 +1553,7 @@ impl App {
                 sub: mem_sub,
                 graph: Some((&self.hist.ram_gb, ram_total.max(1.0))),
             },
+            NavItem::plain(Page::Library, icons::GAME_CONTROLLER, "Library"),
             NavItem {
                 page: Page::Recordings,
                 icon: icons::LIST_BULLETS,
