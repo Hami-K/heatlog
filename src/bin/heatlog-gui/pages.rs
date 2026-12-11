@@ -1312,10 +1312,14 @@ fn settings_tab(ui: &mut egui::Ui, app: &mut App, base: &crate::SettingsDraft) -
                     |ui| switch(ui, &mut s.include_prereleases),
                 );
                 kit::row_rule(ui);
-                ui.label(kit::muted(
-                    ui,
-                    format!("This version: {}", heatlog::update::current_version()),
-                ));
+                // A row like the others, so it gets their padding.
+                kit::setting_row(ui, "This version", "", false, 160.0, |ui| {
+                    ui.label(
+                        RichText::new(heatlog::update::current_version())
+                            .font(font::mono(14.0))
+                            .color(pal(ui).muted),
+                    );
+                });
             });
         }
 

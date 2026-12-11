@@ -259,27 +259,34 @@ pub fn page(ui: &mut Ui, app: &mut App) {
         });
         ui.add_space(GAP);
     }
-    // Two columns when there's room, each card under the last in its own.
+    // Two columns when there's room. The cards in a row share a height
+    // (the taller one's, from the last frame), so the rows line up and
+    // opening "What exactly it does" grows its whole row.
     let columns = if ui.available_width() >= 900.0 { 2 } else { 1 };
     let focus = &mut opt.focus;
     let restore_point = opt.restore_point;
-    ui.columns(columns, |cols| {
-        for (i, (tweak, state)) in cards.iter().enumerate() {
-            // Columns justify by default, which spreads out wrapped words.
-            cols[i % columns].with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                if let Some(on) = card(ui, tweak, *state, busy, focus) {
-                    job = Some(Job::Set(vec![(*tweak, on)], restore_point && on));
-                }
-                if state.is_some_and(|s| s.blocked.is_some_and(|b| b.starts_with("Needs"))) {
-                    ui.add_space(-GAP + 4.0);
-                    if kit::outline_button(ui, "Restart heatlog as administrator").clicked() {
-                        restart = true;
+    for (r, row) in cards.chunks(columns).enumerate() {
+        let id = egui::Id::new(("optimise-row", r));
+        let height = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(0.0);
+        let mut tallest = 0.0_f32;
+        ui.columns(columns, |cols| {
+            for (col, (tweak, state)) in cols.iter_mut().zip(row) {
+                // Columns justify by default, which spreads out wrapped words.
+                col.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                    let (flipped, admin, natural) = card(ui, tweak, *state, busy, focus, height);
+                    if let Some(on) = flipped {
+                        job = Some(Job::Set(vec![(*tweak, on)], restore_point && on));
                     }
-                    ui.add_space(GAP);
-                }
-            });
+                    restart |= admin;
+                    tallest = tallest.max(natural);
+                });
+            }
+        });
+        if (tallest - height).abs() > 0.5 {
+            ui.data_mut(|d| d.insert_temp(id, tallest));
+            ui.ctx().request_repaint();
         }
-    });
+    }
 
     // What heatlog changed, per game too, and the way back.
     kit::card(ui, |ui| {
@@ -376,11 +383,13 @@ fn card(
     state: Option<&State>,
     busy: bool,
     focus: &mut Option<&'static str>,
-) -> Option<bool> {
+    min_height: f32,
+) -> (Option<bool>, bool, f32) {
     let p = pal(ui);
     let mut flipped = None;
+    let mut restart = false;
     let top = ui.cursor().top();
-    kit::card(ui, |ui| {
+    let natural = kit::card(ui, |ui| {
         ui.horizontal(|ui| {
             match (&tweak.kind, state) {
                 (Kind::Link(uri), _) => {
@@ -451,6 +460,20 @@ fn card(
                     format!("Not recommended if {}", tweak.not_if),
                 ));
             });
+        if state.is_some_and(|s| s.blocked.is_some_and(|b| b.starts_with("Needs"))) {
+            ui.add_space(4.0);
+            restart = kit::outline_button(ui, "Restart heatlog as administrator").clicked();
+        }
+        // Measured before stretching to the row's height, so a row can
+        // shrink again when a card folds shut.
+        let natural = ui.min_rect().height();
+        // Padding, not set_min_height, which counts from the content's end.
+        // The space brings its own item gap, so that comes off it.
+        let short = min_height - natural - ui.spacing().item_spacing.y;
+        if short > 0.0 {
+            ui.add_space(short);
+        }
+        natural
     });
     if *focus == Some(tweak.id) {
         let rect = egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=ui.cursor().top());
@@ -458,7 +481,7 @@ fn card(
         *focus = None;
     }
     ui.add_space(GAP);
-    flipped
+    (flipped, restart, natural)
 }
 
 #[cfg(test)]

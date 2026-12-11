@@ -277,7 +277,7 @@ pub const ALL: [Tweak; 13] = [
                Visual effects. Games are not affected; the desktop feels snappier.",
         not_if: "you like the animations.",
         kind: Kind::Spi {
-            name: "ClientAreaAnimation",
+            name: "AnimationEffects",
             on: "0",
         },
     },
@@ -524,16 +524,18 @@ pub(crate) fn spi_get(name: &str) -> Option<String> {
                 .ok()?;
                 Some(v.to_string())
             }
-            "ClientAreaAnimation" => {
-                let mut v = windows::Win32::Foundation::BOOL(0);
-                SystemParametersInfoW(
-                    SPI_GETCLIENTAREAANIMATION,
-                    0,
-                    Some((&mut v as *mut windows::Win32::Foundation::BOOL).cast()),
-                    none,
-                )
-                .ok()?;
-                Some(flag(v.as_bool()))
+            "AnimationEffects" => {
+                // "1" all on, "0" all off, else each in ANIMATION_EFFECTS order.
+                let each: Option<String> = ANIMATION_EFFECTS
+                    .iter()
+                    .map(|&(get, _)| effect_get(get).map(|on| if on { '1' } else { '0' }))
+                    .collect();
+                let each = each?;
+                Some(match each.chars().all(|c| c == '1') {
+                    true => "1".into(),
+                    false if each.chars().all(|c| c == '0') => "0".into(),
+                    false => each,
+                })
             }
             "StickyKeysShortcut" => {
                 let mut v = STICKYKEYS {
@@ -582,6 +584,83 @@ pub(crate) fn spi_get(name: &str) -> Option<String> {
     }
 }
 
+/// What Settings > Accessibility > Visual effects > Animation effects
+/// switches, as (get, set) SystemParametersInfo actions: the animation
+/// of controls in windows, menus, combo boxes, list boxes, menu fade,
+/// selection fade, tooltips and tooltip fade, then minimising and
+/// maximising windows (0x48, which takes an ANIMATIONINFO).
+const ANIMATION_EFFECTS: [(u32, u32); 9] = [
+    (0x1042, 0x1043),
+    (0x1002, 0x1003),
+    (0x1004, 0x1005),
+    (0x1006, 0x1007),
+    (0x1012, 0x1013),
+    (0x1014, 0x1015),
+    (0x1016, 0x1017),
+    (0x1018, 0x1019),
+    (0x0048, 0x0049),
+];
+
+fn effect_get(action: u32) -> Option<bool> {
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    let none = SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0);
+    // SAFETY: each action fills a BOOL, or the ANIMATIONINFO it is given.
+    unsafe {
+        if action == 0x48 {
+            let mut info = ANIMATIONINFO {
+                cbSize: size_of::<ANIMATIONINFO>() as u32,
+                iMinAnimate: 0,
+            };
+            SystemParametersInfoW(
+                SPI_GETANIMATION,
+                info.cbSize,
+                Some((&mut info as *mut ANIMATIONINFO).cast()),
+                none,
+            )
+            .ok()?;
+            return Some(info.iMinAnimate != 0);
+        }
+        let mut v = windows::Win32::Foundation::BOOL(0);
+        SystemParametersInfoW(
+            SYSTEM_PARAMETERS_INFO_ACTION(action),
+            0,
+            Some((&mut v as *mut windows::Win32::Foundation::BOOL).cast()),
+            none,
+        )
+        .ok()?;
+        Some(v.as_bool())
+    }
+}
+
+fn effect_set(action: u32, on: bool) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    let save = SPIF_UPDATEINIFILE | SPIF_SENDCHANGE;
+    // SAFETY: as in effect_get; these take the new value in place of a
+    // pointer, the last an ANIMATIONINFO.
+    unsafe {
+        if action == 0x49 {
+            let mut info = ANIMATIONINFO {
+                cbSize: size_of::<ANIMATIONINFO>() as u32,
+                iMinAnimate: on as i32,
+            };
+            return SystemParametersInfoW(
+                SPI_SETANIMATION,
+                info.cbSize,
+                Some((&mut info as *mut ANIMATIONINFO).cast()),
+                save,
+            )
+            .is_ok();
+        }
+        SystemParametersInfoW(
+            SYSTEM_PARAMETERS_INFO_ACTION(action),
+            0,
+            Some(on as usize as *mut _),
+            save,
+        )
+        .is_ok()
+    }
+}
+
 /// Sets one of `spi_get`'s settings, saved for the next sign-in and
 /// announced to running programs, as Settings does.
 pub(crate) fn spi_set(name: &str, value: &str) -> bool {
@@ -618,16 +697,14 @@ pub(crate) fn spi_set(name: &str, value: &str) -> bool {
                 SystemParametersInfoW(SPI_SETMOUSE, 0, Some(v.as_mut_ptr().cast()), save).is_ok()
             }
             "KeyboardDelay" => SystemParametersInfoW(SPI_SETKEYBOARDDELAY, n, None, save).is_ok(),
-            "ClientAreaAnimation" => {
-                // This one takes the new value in place of a pointer.
-                SystemParametersInfoW(
-                    SPI_SETCLIENTAREAANIMATION,
-                    0,
-                    Some(n as usize as *mut _),
-                    save,
-                )
-                .is_ok()
-            }
+            "AnimationEffects" => ANIMATION_EFFECTS.iter().enumerate().all(|(i, &(_, set))| {
+                // One digit for all of them, or one each.
+                let on = match value.len() {
+                    1 => n != 0,
+                    _ => value.as_bytes().get(i) == Some(&b'1'),
+                };
+                effect_set(set, on)
+            }),
             "StickyKeysShortcut" => {
                 let mut v = STICKYKEYS {
                     cbSize: size_of::<STICKYKEYS>() as u32,
@@ -756,6 +833,16 @@ mod tests {
     fn every_card_turns_on_and_puts_back_what_was_there() {
         let elevated = crate::elevate::is_elevated();
         let mut failed = Vec::new();
+        // What Settings' Visual effects page reads must come back too.
+        let effects = || {
+            [
+                (r"HKCU\Control Panel\Desktop", "UserPreferencesMask"),
+                (r"HKCU\Control Panel\Desktop\WindowMetrics", "MinAnimate"),
+            ]
+            .map(|(k, v)| tweaks::read(k, v))
+        };
+        let effects_before = effects();
+        println!("visual effects at the start: {effects_before:?}");
         println!(
             "HAGS from the driver: {:?}, card on: {}",
             crate::sensors::wddm::hardware_scheduling(),
@@ -772,6 +859,9 @@ mod tests {
             // Flip it away from how it is (off, for one Windows already
             // had on), then back, which must restore the exact value.
             let away = t.set(!was_on).map(|_| t.is_on());
+            if t.id == "animations" {
+                println!("{:24} while on: {:?}", "", effects());
+            }
             let back = t.set(was_on).map(|_| t.is_on());
             let after = tweaks::current(key, name);
             let ok = matches!(away, Ok(o) if o != was_on)
@@ -786,6 +876,8 @@ mod tests {
                 failed.push(t.id);
             }
         }
+        println!("visual effects at the end: {:?}", effects());
+        assert_eq!(effects(), effects_before, "visual effects changed");
         assert!(tweaks::changes().is_empty(), "the log still has changes");
         assert!(failed.is_empty(), "{failed:?}");
     }
