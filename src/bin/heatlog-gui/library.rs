@@ -25,6 +25,8 @@ pub struct Library {
     pub icons: std::collections::HashMap<String, egui::TextureHandle>,
     rx: Option<Receiver<Found>>,
     pub loaded: bool,
+    /// How many games are hidden, for "Show them again".
+    hidden: usize,
     /// The game whose page is open, by name.
     pub open: Option<String>,
     adding: bool,
@@ -74,6 +76,7 @@ impl Library {
             ctx.request_repaint();
         });
         self.rx = Some(rx);
+        self.loaded = false;
     }
 
     pub fn drain(&mut self, ctx: &egui::Context) {
@@ -84,6 +87,10 @@ impl Library {
                 .filter_map(|(g, icon)| Some((g.name.clone(), texture(ctx, &g.name, icon?))))
                 .collect();
             self.games = games;
+            let mut hidden = saved::load().hidden;
+            hidden.sort();
+            hidden.dedup();
+            self.hidden = hidden.len();
             self.loaded = true;
             self.rx = None;
         }
@@ -223,6 +230,7 @@ pub fn library(ui: &mut Ui, app: &mut App) -> Option<Nav> {
                  Battle.net. Add a game by hand for any other launcher.",
             ));
         });
+        show_hidden(ui, app);
         return None;
     }
 
@@ -304,10 +312,37 @@ pub fn library(ui: &mut Ui, app: &mut App) -> Option<Nav> {
         let ctx = ui.ctx().clone();
         app.error = app.library.change(&ctx, |s| match game.launcher {
             Launcher::Added => s.added.retain(|a| a.name != game.name),
+            _ if s.hidden.contains(&game.dir) => {}
             _ => s.hidden.push(game.dir.clone()),
         });
+        // The rescan takes a few seconds: take it off the list now.
+        app.library.games.retain(|g| g.name != game.name);
+        if game.launcher != Launcher::Added {
+            app.library.hidden += 1;
+        }
     }
+    show_hidden(ui, app);
     None
+}
+
+/// "N hidden · Show them again", the way back from Hide.
+fn show_hidden(ui: &mut Ui, app: &mut App) {
+    let n = app.library.hidden;
+    if n == 0 {
+        return;
+    }
+    ui.add_space(GAP / 2.0);
+    ui.horizontal(|ui| {
+        ui.label(kit::muted(
+            ui,
+            format!("{n} hidden as not game{}", if n == 1 { "" } else { "s" }),
+        ));
+        if kit::link(ui, "Show them again").clicked() {
+            let ctx = ui.ctx().clone();
+            app.error = app.library.change(&ctx, |s| s.hidden.clear());
+            app.library.hidden = 0;
+        }
+    });
 }
 
 fn game_page(ui: &mut Ui, app: &mut App, game: &Game) -> Option<Nav> {
