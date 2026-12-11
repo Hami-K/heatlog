@@ -160,20 +160,21 @@ fn find_file(dir: &Path, name: &str, depth: u32) -> Option<PathBuf> {
     if dir.as_os_str().is_empty() {
         return None;
     }
-    std::fs::read_dir(dir).ok()?.flatten().find_map(|e| {
-        let path = e.path();
-        match e.file_type() {
-            Ok(t) if t.is_dir() => (depth > 0)
-                .then(|| find_file(&path, name, depth - 1))
-                .flatten(),
-            Ok(_) => e
-                .file_name()
-                .to_string_lossy()
-                .eq_ignore_ascii_case(name)
-                .then_some(path),
-            Err(_) => None,
-        }
-    })
+    let entries: Vec<_> = std::fs::read_dir(dir).ok()?.flatten().collect();
+    let is_dir = |e: &std::fs::DirEntry| e.file_type().is_ok_and(|t| t.is_dir());
+    // The folder's own files before its subfolders: Siege keeps the
+    // RainbowSix.exe that runs at the top and another copy in multiexe\.
+    entries
+        .iter()
+        .filter(|e| !is_dir(e))
+        .find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(name))
+        .map(|e| e.path())
+        .or_else(|| {
+            entries
+                .iter()
+                .filter(|e| depth > 0 && is_dir(e))
+                .find_map(|e| find_file(&e.path(), name, depth - 1))
+        })
 }
 
 #[cfg(test)]
@@ -196,7 +197,29 @@ mod tests {
                 g.exe,
                 g.dir.display()
             );
+            if let Some(exe) = exe_path(&g) {
+                println!(
+                    "  {}  fso off: {}  fast gpu: {}",
+                    exe.display(),
+                    crate::tweaks::fso_off(&exe),
+                    crate::tweaks::on_fast_gpu(&exe)
+                );
+            }
         }
+    }
+
+    #[test]
+    fn a_games_own_folder_wins_over_a_copy_in_a_subfolder() {
+        let dir = std::env::temp_dir().join(format!("heatlog-find-{}", std::process::id()));
+        // "a" sorts before the exe, so a depth-first search met it first.
+        std::fs::create_dir_all(dir.join("a_multiexe")).unwrap();
+        std::fs::write(dir.join("a_multiexe").join("RainbowSix.exe"), b"").unwrap();
+        std::fs::write(dir.join("RainbowSix.exe"), b"").unwrap();
+        assert_eq!(
+            find_file(&dir, "rainbowsix.exe", 4),
+            Some(dir.join("RainbowSix.exe"))
+        );
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
