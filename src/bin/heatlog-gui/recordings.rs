@@ -15,6 +15,7 @@ use crate::kit;
 use crate::theme::{self, font, pal, GAP};
 use crate::{names, App, Nav};
 
+#[derive(Clone)]
 pub struct RowExtra {
     /// The verdict level: "good", "warn", "bad" or "na".
     pub class: &'static str,
@@ -37,6 +38,7 @@ pub struct RowExtra {
     pub game: Option<String>,
 }
 
+#[derive(Clone)]
 pub struct Row {
     pub path: PathBuf,
     pub started: DateTime<Local>,

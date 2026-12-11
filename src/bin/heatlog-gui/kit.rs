@@ -706,6 +706,318 @@ pub fn changed_dot(ui: &Ui, rect: egui::Rect, changed: bool) {
     }
 }
 
+// ------------------------------------------------------- redesign parts
+
+/// A game's initials on a tile coloured from its name, for games whose
+/// program has no icon (or isn't known yet).
+pub fn monogram(ui: &mut Ui, name: &str, size: f32) -> Response {
+    let p = pal(ui);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(size, size), Sense::hover());
+    let hue = MONOGRAM_HUES[name
+        .bytes()
+        .fold(7usize, |h, b| h.wrapping_mul(31).wrapping_add(b as usize))
+        % MONOGRAM_HUES.len()];
+    let fill = lerp_color(p.card, hue, 0.35);
+    let text = lerp_color(hue, p.text, 0.45);
+    ui.painter().rect(
+        rect,
+        size * 0.18,
+        fill,
+        Stroke::new(1.0_f32, lerp_color(p.border, hue, 0.3)),
+    );
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        initials(name),
+        font::semibold(size * 0.38),
+        text,
+    );
+    response
+}
+
+const MONOGRAM_HUES: [Color32; 8] = [
+    theme::hex(0xA0703E),
+    theme::hex(0x3E8E5E),
+    theme::hex(0x3E6E9E),
+    theme::hex(0x8E3E4E),
+    theme::hex(0x6E4E9E),
+    theme::hex(0x8E8A3E),
+    theme::hex(0x3E8A8A),
+    theme::hex(0x9E5E8E),
+];
+
+fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
+    let l = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    Color32::from_rgb(l(a.r(), b.r()), l(a.g(), b.g()), l(a.b(), b.b()))
+}
+
+/// "RS" for "Tom Clancy's Rainbow Six Siege": `names::initials`, after
+/// skipping a publisher's "Someone's" in front.
+pub fn initials(name: &str) -> String {
+    let words: Vec<&str> = name.split_whitespace().collect();
+    let start = (words.iter())
+        .rposition(|w| w.ends_with("'s") || w.ends_with("’s"))
+        .map_or(0, |i| i + 1)
+        .min(words.len().saturating_sub(1));
+    crate::names::initials(&words[start..].join(" ")).to_uppercase()
+}
+
+/// A section's heading above its card: an icon and an eyebrow.
+pub fn section(ui: &mut Ui, icon: &str, text: &str) {
+    let p = pal(ui);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        ui.label(RichText::new(icon).size(15.0).color(p.muted));
+        eyebrow(ui, text);
+    });
+    ui.add_space(6.0);
+}
+
+/// A thin rule between rows inside a card, edge to edge.
+pub fn row_rule(ui: &mut Ui) {
+    let p = pal(ui);
+    let rect = ui.available_rect_before_wrap();
+    let y = ui.cursor().top() + 8.0;
+    ui.painter().line_segment(
+        [
+            egui::pos2(rect.left() - PAD, y),
+            egui::pos2(rect.right() + PAD, y),
+        ],
+        Stroke::new(1.0_f32, p.border),
+    );
+    ui.add_space(16.0);
+}
+
+/// One setting: its title (with a dot while unsaved) and description on
+/// the left, its control on the right.
+pub fn setting_row(
+    ui: &mut Ui,
+    title: &str,
+    description: &str,
+    changed: bool,
+    control_width: f32,
+    control: impl FnOnce(&mut Ui),
+) {
+    let p = pal(ui);
+    let width = ui.available_width();
+    let text_w = (width - control_width - GAP).max(200.0);
+    ui.horizontal(|ui| {
+        let text = ui.allocate_ui_with_layout(
+            egui::vec2(text_w, 0.0),
+            Layout::top_down(Align::Min),
+            |ui| {
+                ui.set_width(text_w);
+                ui.spacing_mut().item_spacing.y = 2.0;
+                let r = ui.label(
+                    RichText::new(title)
+                        .font(font::semibold(15.0))
+                        .color(p.text),
+                );
+                if changed {
+                    ui.painter().circle_filled(
+                        egui::pos2(r.rect.left() - 12.0, r.rect.center().y),
+                        3.5,
+                        p.record,
+                    );
+                }
+                if !description.is_empty() {
+                    ui.add(egui::Label::new(muted(ui, description)).wrap());
+                }
+            },
+        );
+        let height = text.response.rect.height();
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), height),
+            Layout::right_to_left(Align::Center),
+            control,
+        );
+    });
+}
+
+/// One cell of a stat strip.
+pub struct Stat {
+    pub label: &'static str,
+    pub value: String,
+    pub sub: String,
+    /// A verdict's dot; the value is then set in the body font.
+    pub dot: Option<Color32>,
+}
+
+/// Numbers side by side in one card, divided by rules.
+pub fn stat_strip(ui: &mut Ui, cells: &[Stat]) {
+    let p = pal(ui);
+    let width = ui.available_width();
+    let height = 116.0;
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), Sense::hover());
+    ui.painter()
+        .rect(rect, CARD_ROUNDING, p.card, Stroke::new(1.0_f32, p.border));
+    let cell_w = width / cells.len().max(1) as f32;
+    for (i, cell) in cells.iter().enumerate() {
+        let x = rect.left() + i as f32 * cell_w;
+        if i > 0 {
+            ui.painter().line_segment(
+                [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
+                Stroke::new(1.0_f32, p.border),
+            );
+        }
+        let inner = Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(cell_w, height))
+            .shrink2(egui::vec2(PAD, 18.0));
+        let mut child = ui.new_child(
+            UiBuilder::new()
+                .max_rect(inner)
+                .layout(Layout::top_down(Align::Min)),
+        );
+        child.set_clip_rect(inner.expand(2.0));
+        child.spacing_mut().item_spacing.y = 4.0;
+        let label = muted(&child, cell.label);
+        child.label(label);
+        match cell.dot {
+            Some(dot) => {
+                child.horizontal(|ui| {
+                    let (r, _) = ui.allocate_exact_size(egui::vec2(10.0, 26.0), Sense::hover());
+                    ui.painter().circle_filled(r.center(), 5.0, dot);
+                    clipped(
+                        ui,
+                        RichText::new(&cell.value)
+                            .font(font::semibold(20.0))
+                            .color(p.text),
+                    );
+                });
+            }
+            None => {
+                clipped(
+                    &mut child,
+                    RichText::new(&cell.value)
+                        .font(font::mono_bold(24.0))
+                        .color(p.text),
+                );
+            }
+        }
+        let sub = muted(&child, &cell.sub);
+        clipped(&mut child, sub);
+    }
+}
+
+/// Tabs stacked down the side, each with its icon, and a red dot on any
+/// `marked` true. Returns the newly picked one.
+pub fn side_tabs<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    tabs: &[(T, &str, &str)],
+    current: T,
+    marked: &[bool],
+) -> Option<T> {
+    let p = pal(ui);
+    let mut picked = None;
+    for (i, (value, icon, label)) in tabs.iter().enumerate() {
+        let (rect, response) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 44.0), Sense::click());
+        let selected = *value == current;
+        if selected {
+            ui.painter()
+                .rect_filled(rect, CONTROL_ROUNDING + 2.0, p.raised);
+        } else if response.hovered() {
+            ui.painter()
+                .rect_filled(rect, CONTROL_ROUNDING + 2.0, p.raised.gamma_multiply(0.5));
+        }
+        let color = if selected { p.text } else { p.muted };
+        ui.painter().text(
+            egui::pos2(rect.left() + 16.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            *icon,
+            egui::FontId::proportional(16.0),
+            color,
+        );
+        ui.painter().text(
+            egui::pos2(rect.left() + 44.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            *label,
+            if selected {
+                font::semibold(15.0)
+            } else {
+                font::body(15.0)
+            },
+            color,
+        );
+        if marked.get(i).copied().unwrap_or(false) {
+            ui.painter().circle_filled(
+                egui::pos2(rect.right() - 18.0, rect.center().y),
+                3.5,
+                p.record,
+            );
+        }
+        if response.clicked() && !selected {
+            picked = Some(*value);
+        }
+        ui.add_space(2.0);
+    }
+    picked
+}
+
+/// A rounded filter: its name and count, filled while selected.
+pub fn filter_chip(
+    ui: &mut Ui,
+    icon: Option<&str>,
+    dot: Option<Color32>,
+    label: &str,
+    count: usize,
+    selected: bool,
+) -> Response {
+    let p = pal(ui);
+    let text = match icon {
+        Some(icon) => format!("{icon}  {label}  {count}"),
+        None => format!("{label}  {count}"),
+    };
+    let color = if selected { p.bg } else { p.text };
+    let galley = ui.painter().layout_no_wrap(text, font::medium(14.0), color);
+    let lead = if dot.is_some() { 16.0 } else { 0.0 };
+    let size = egui::vec2(galley.size().x + 36.0 + lead, 36.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let fill = if selected {
+        p.text
+    } else {
+        Color32::TRANSPARENT
+    };
+    let (fill, grow) = match selected {
+        true => (fill, 0.0),
+        false => theme::painted_look(p, fill, &response),
+    };
+    let rect = rect.expand(grow);
+    ui.painter().rect(
+        rect,
+        rect.height() / 2.0,
+        fill,
+        Stroke::new(1.0_f32, if selected { p.text } else { p.border }),
+    );
+    let mut x = rect.left() + 18.0;
+    if let Some(dot) = dot {
+        ui.painter()
+            .circle_filled(egui::pos2(x + 3.0, rect.center().y), 4.0, dot);
+        x += lead;
+    }
+    ui.painter().galley(
+        egui::pos2(x, rect.center().y - galley.size().y / 2.0),
+        galley,
+        color,
+    );
+    response
+}
+
+/// A surface the whole of which is clickable, with the hover tint the
+/// Library rows use. Draw it first: widgets added over it later still get
+/// their own clicks.
+pub fn click_surface(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash, rounding: f32) -> Response {
+    let p = pal(ui);
+    let response = ui.interact(rect, ui.id().with(id), Sense::click());
+    if ui.rect_contains_pointer(rect) {
+        let fill = match response.is_pointer_button_down_on() {
+            true => p.raised,
+            false => p.raised.gamma_multiply(0.7),
+        };
+        ui.painter().rect_filled(rect, rounding, fill);
+    }
+    response
+}
+
 #[cfg(test)]
 mod tests {
     use super::nice_ticks;
@@ -768,5 +1080,12 @@ mod tests {
         assert_eq!(nice_ticks(0.0, 100.0, 4), vec![0.0, 50.0, 100.0]);
         assert_eq!(nice_ticks(52.0, 95.0, 5), vec![60.0, 70.0, 80.0, 90.0]);
         assert_eq!(nice_ticks(0.0, 2.6, 4), vec![0.0, 1.0, 2.0]);
+    }
+
+    #[test]
+    fn a_monogram_skips_the_publishers_name() {
+        assert_eq!(super::initials("Tom Clancy's Rainbow Six Siege"), "RS");
+        assert_eq!(super::initials("Counter-Strike 2"), "C2");
+        assert_eq!(super::initials("Grand Theft Auto V"), "GT");
     }
 }

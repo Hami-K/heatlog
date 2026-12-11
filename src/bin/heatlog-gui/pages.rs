@@ -833,55 +833,70 @@ pub fn start_lhm(path: &std::path::Path) -> Result<(), String> {
 
 // ------------------------------------------------------------------ settings
 
-/// Floats over the bottom of the Settings page while something is not
-/// saved, then "Saved" for a moment. Floating, so the page under it does
-/// not jump down when it appears.
-pub fn settings_bar(ui: &mut egui::Ui, panel: egui::Rect, app: &mut App) {
-    if !app.settings_changed() && app.settings_flash.is_none() {
-        return;
-    }
-    egui::Area::new(egui::Id::new("settings-bar"))
-        .pivot(egui::Align2::LEFT_BOTTOM)
-        .fixed_pos(panel.left_bottom() + egui::vec2(0.0, -20.0))
-        .show(ui.ctx(), |ui| {
-            ui.set_width(panel.width() - 12.0);
-            settings_bar_body(ui, app);
-        });
-}
-
-fn settings_bar_body(ui: &mut egui::Ui, app: &mut App) {
+/// The bar at the top of Settings: unsaved changes with Discard and Save,
+/// "Saved" for a moment after saving, otherwise a quiet "all saved". Its
+/// space is always kept, so nothing below it moves when it changes.
+fn settings_banner(ui: &mut egui::Ui, app: &mut App) {
     let p = pal(ui);
     let now = std::time::Instant::now();
-    if app.settings_changed() {
-        card(ui, |ui| {
+    let base = app.settings_base.clone();
+    let count: usize = SettingsTab::ALL
+        .iter()
+        .map(|(t, _, _)| t.changes(&app.settings, &base))
+        .sum();
+    let tabs: Vec<&str> = SettingsTab::ALL
+        .iter()
+        .filter(|(t, _, _)| t.changes(&app.settings, &base) > 0)
+        .map(|(_, _, label)| *label)
+        .collect();
+    let unsaved = count > 0;
+    let (fill, stroke) = match unsaved {
+        true => (p.record.gamma_multiply(0.08), p.record.gamma_multiply(0.45)),
+        false => (p.card, p.border),
+    };
+    egui::Frame::none()
+        .fill(fill)
+        .stroke(egui::Stroke::new(1.0_f32, stroke))
+        .rounding(theme::CARD_ROUNDING)
+        .inner_margin(egui::Margin::symmetric(20.0, 12.0))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new("You have unsaved changes")
-                        .font(font::semibold(15.0))
-                        .color(p.record),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if kit::primary_button(ui, "Save", egui::Vec2::ZERO).clicked() {
-                        app.save_settings();
-                    }
-                    if ui.button("Discard").clicked() {
-                        app.discard_settings();
-                    }
-                });
-            });
-        });
-    } else if let Some(flash) = &app.settings_flash {
-        if let Some(text) = flash.get(now) {
-            let alpha = flash.alpha(now);
-            card(ui, |ui| {
+                ui.set_min_height(40.0);
+                let (dot, text, detail) = if unsaved {
+                    (
+                        p.record,
+                        format!(
+                            "{count} unsaved change{}",
+                            if count == 1 { "" } else { "s" }
+                        ),
+                        format!(" · {}", tabs.join(", ")),
+                    )
+                } else if let Some(text) = app.settings_flash.as_ref().and_then(|f| f.get(now)) {
+                    (p.green, text.to_string(), String::new())
+                } else {
+                    (p.muted, "All changes saved".to_string(), String::new())
+                };
+                let (r, _) = ui.allocate_exact_size(egui::vec2(10.0, 20.0), egui::Sense::hover());
+                ui.painter().circle_filled(r.center(), 4.5, dot);
                 ui.label(
                     RichText::new(text)
                         .font(font::semibold(15.0))
-                        .color(p.green.gamma_multiply(alpha)),
+                        .color(if unsaved { p.record } else { p.text }),
                 );
+                ui.label(kit::muted(ui, detail));
+                if unsaved {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if kit::primary_button(ui, "Save changes", egui::Vec2::ZERO).clicked() {
+                            app.save_settings();
+                        }
+                        if kit::outline_button(ui, "Discard").clicked() {
+                            app.discard_settings();
+                        }
+                    });
+                }
             });
-        }
-    }
+        });
 }
 
 /// The Settings page's tabs.
@@ -897,486 +912,168 @@ pub enum SettingsTab {
 }
 
 impl SettingsTab {
-    const ALL: [(Self, &'static str); 6] = [
-        (Self::General, "General"),
-        (Self::Games, "Your games"),
-        (Self::Recording, "Recording"),
-        (Self::Sensors, "Sensors"),
-        (Self::Updates, "Updates"),
-        (Self::Privacy, "Privacy & storage"),
+    const ALL: [(Self, &'static str, &'static str); 6] = [
+        (Self::General, icons::GEAR_SIX, "General"),
+        (Self::Games, icons::GAME_CONTROLLER, "Your games"),
+        (Self::Recording, icons::LIST_BULLETS, "Recording"),
+        (Self::Sensors, icons::THERMOMETER_SIMPLE, "Sensors"),
+        (Self::Updates, icons::DOWNLOAD_SIMPLE, "Updates"),
+        (Self::Privacy, icons::SHIELD, "Privacy & storage"),
     ];
 
-    /// Whether this tab holds a setting that is not saved yet. Every
-    /// setting belongs to exactly one tab (see the test).
-    fn changed(self, now: &crate::SettingsDraft, saved: &crate::SettingsDraft) -> bool {
+    /// How many settings on this tab are not saved yet. Every setting
+    /// belongs to exactly one tab (see the test).
+    fn changes(self, now: &crate::SettingsDraft, saved: &crate::SettingsDraft) -> usize {
+        let n = |b: bool| b as usize;
         match self {
-            Self::General => now.on_close != saved.on_close || now.heat_alerts != saved.heat_alerts,
-            Self::Games => now.games != saved.games,
+            Self::General => {
+                n(now.on_close != saved.on_close) + n(now.heat_alerts != saved.heat_alerts)
+            }
+            Self::Games => n(now.games != saved.games),
             Self::Recording => {
-                now.interval_secs != saved.interval_secs || now.record_fps != saved.record_fps
+                n(now.interval_secs != saved.interval_secs) + n(now.record_fps != saved.record_fps)
             }
             Self::Sensors => {
-                !now.temp_source.eq_ignore_ascii_case(&saved.temp_source)
-                    || now.pawnio_safety_check != saved.pawnio_safety_check
-                    || now.pawnio_if_heatlog_unmaintained != saved.pawnio_if_heatlog_unmaintained
+                n(!now.temp_source.eq_ignore_ascii_case(&saved.temp_source))
+                    + n(now.pawnio_safety_check != saved.pawnio_safety_check)
+                    + n(now.pawnio_if_heatlog_unmaintained != saved.pawnio_if_heatlog_unmaintained)
             }
             Self::Updates => {
-                now.check_updates != saved.check_updates
-                    || now.include_prereleases != saved.include_prereleases
+                n(now.check_updates != saved.check_updates)
+                    + n(now.include_prereleases != saved.include_prereleases)
             }
             Self::Privacy => {
-                now.delete_after_days != saved.delete_after_days
-                    || now.record_processes != saved.record_processes
+                n(now.delete_after_days != saved.delete_after_days)
+                    + n(now.record_processes != saved.record_processes)
             }
         }
+    }
+
+    fn changed(self, now: &crate::SettingsDraft, saved: &crate::SettingsDraft) -> bool {
+        self.changes(now, saved) > 0
     }
 }
 
 pub fn settings(ui: &mut egui::Ui, app: &mut App) -> Option<Nav> {
     let base = app.settings_base.clone();
     let mut nav = None;
-    let path = heatlog::config::config_path()
-        .map(|p| p.display().to_string())
-        .unwrap_or_default();
-    kit::page_header(ui, "Settings", &format!("Stored in {path}"), 0.0, |_| {});
+    kit::page_header(ui, "Settings", "", 0.0, |_| {});
+    settings_banner(ui, app);
+    ui.add_space(GAP + 8.0);
 
-    let marked = SettingsTab::ALL.map(|(t, _)| t.changed(&app.settings, &base));
-    let width = ui.available_width().min(820.0);
-    if let Some(picked) =
-        kit::segmented_marked(ui, &SettingsTab::ALL, app.settings_tab, width, &marked)
-    {
-        app.settings_tab = picked;
-    }
-    ui.add_space(GAP);
-    let tab = app.settings_tab;
-
-    if tab == SettingsTab::General {
-        card(ui, |ui| {
-            ui.label(RichText::new("Appearance").font(font::semibold(16.0)));
-            ui.label(
-                RichText::new(
-                    "System follows Windows' light or dark setting, and changes with it.",
-                )
-                .weak(),
-            );
-            ui.add_space(4.0);
-            if let Some(choice) = kit::segmented(ui, &theme::Choice::ALL, app.theme, 300.0) {
-                app.set_theme(ui.ctx(), choice);
-            }
-        });
-        ui.add_space(GAP);
-    }
-
-    {
-        if tab == SettingsTab::Games {
-            card(ui, |ui| {
-                ui.label(RichText::new("Your games").font(font::semibold(16.0)));
-                ui.label(
-                    RichText::new(
-                        "Auto-record starts when one of these opens. Every recording, manual \
-                         ones too, is named after the game and leaves out the time you alt-tab \
-                         away from it. Find a game's process name in Task Manager (Details tab, \
-                         Name column) while it is running.",
-                    )
-                    .weak()
-                    .small(),
-                );
-                let mut remove = None;
-                for (i, game) in app.settings.games.iter_mut().enumerate() {
-                    ui.horizontal(|ui| {
-                        let r = kit::text_field(ui, game, "", FIELD_W);
-                        kit::changed_dot(ui, r.rect, base.games.get(i) != Some(game));
-                        if kit::outline_button(ui, icons::TRASH)
-                            .on_hover_text("Take it off the list")
-                            .clicked()
-                        {
-                            remove = Some(i);
-                        }
-                    });
-                }
-                if let Some(i) = remove {
-                    app.settings.games.remove(i);
-                }
-                ui.horizontal(|ui| {
-                    let hint =
-                        kit::text_field(ui, &mut app.settings.new_game, "RainbowSix.exe", FIELD_W);
-                    let submitted =
-                        hint.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    if (kit::outline_button(ui, "Add").clicked() || submitted)
-                        && !app.settings.new_game.trim().is_empty()
-                    {
-                        let name = app.settings.new_game.trim().to_string();
-                        app.settings.games.push(name);
-                        app.settings.new_game.clear();
-                    }
-                });
-                let mut picked = None;
-                ui.horizontal(|ui| {
-                    let listed = |exe: &str| {
-                        app.settings
-                            .games
-                            .iter()
-                            .any(|g| g.eq_ignore_ascii_case(exe))
-                    };
-                    kit::dropdown(
-                        ui,
-                        &format!(
-                            "{}  Choose a game from your library...",
-                            icons::GAME_CONTROLLER
-                        ),
-                        FIELD_W,
-                        |ui| {
-                            if !app.library.loaded {
-                                app.library.load_once(ui.ctx());
-                                ui.label(kit::muted(ui, "Looking for games..."));
-                                return;
-                            }
-                            let choices: Vec<_> = app
-                                .library
-                                .games
-                                .iter()
-                                .filter_map(|g| Some((g.name.as_str(), g.exe.as_deref()?)))
-                                .filter(|(_, exe)| !listed(exe))
-                                .collect();
-                            if choices.is_empty() {
-                                ui.label(kit::muted(
-                                    ui,
-                                    "Every game the Library knows is listed already.",
-                                ));
-                            }
-                            for (name, exe) in choices {
-                                let text = format!("{name}  ({exe})");
-                                let icon = app.library.icons.get(name);
-                                if picker_item(ui, icon, icons::GAME_CONTROLLER, &text).clicked() {
-                                    picked = Some(exe.to_string());
-                                    ui.close_menu();
-                                }
-                            }
-                        },
-                    );
-                    let menu = kit::dropdown(
-                        ui,
-                        &format!("{}  Choose a running program...", icons::APP_WINDOW),
-                        FIELD_W,
-                        |ui| {
-                            let ctx = ui.ctx().clone();
-                            let running = app.running_windows.get_or_insert_with(|| {
-                                heatlog::sensors::focus::running_windows()
-                                    .into_iter()
-                                    .map(|(exe, window)| {
-                                        let window =
-                                            windows::Win32::Foundation::HWND(window as *mut _);
-                                        let icon = crate::exe_icon::of_window(window)
-                                            .map(|px| crate::library::texture(&ctx, &exe, px));
-                                        (exe, icon)
-                                    })
-                                    .collect()
-                            });
-                            let choices: Vec<_> =
-                                running.iter().filter(|(exe, _)| !listed(exe)).collect();
-                            if choices.is_empty() {
-                                ui.label(kit::muted(ui, "Start the game, then look here again."));
-                            }
-                            for (exe, icon) in choices {
-                                if picker_item(ui, icon.as_ref(), icons::APP_WINDOW, exe).clicked()
-                                {
-                                    picked = Some(exe.clone());
-                                    ui.close_menu();
-                                }
-                            }
-                        },
-                    );
-                    // Read again each time the menu opens, not every frame.
-                    if menu.inner.is_none() {
-                        app.running_windows = None;
-                    }
-                });
-                if let Some(exe) = picked {
-                    app.settings.games.push(exe);
-                }
-            });
-            ui.add_space(GAP);
-        }
-
-        if tab == SettingsTab::Recording {
-            card(ui, |ui| {
-                ui.label(RichText::new("Recording").font(font::semibold(16.0)));
-                ui.horizontal(|ui| {
-                    let r = ui.add(
-                        egui::DragValue::new(&mut app.settings.interval_secs)
-                            .range(1..=60)
-                            .suffix(" s"),
-                    );
-                    kit::changed_dot(ui, r.rect, app.settings.interval_secs != base.interval_secs);
-                    ui.label(RichText::new("between samples").weak());
-                });
-            });
-            ui.add_space(GAP);
-        }
-
-        if tab == SettingsTab::Privacy {
-            card(ui, |ui| {
-                ui.label(RichText::new("Storage").font(font::semibold(16.0)));
-                let used = app.recordings.bytes;
-                ui.label(format!(
-                    "{} recordings, {:.1} MB on disk",
-                    app.recordings.rows.len(),
-                    used as f64 / (1024.0 * 1024.0)
-                ));
-                ui.horizontal(|ui| {
-                    let mut enabled = app.settings.delete_after_days > 0;
-                    let r = ui.checkbox(&mut enabled, "Auto-delete old recordings");
-                    kit::changed_dot(
-                        ui,
-                        r.rect,
-                        app.settings.delete_after_days != base.delete_after_days,
-                    );
-                    if r.changed() {
-                        app.settings.delete_after_days = if enabled { 30 } else { 0 };
-                    }
-                    if enabled {
-                        ui.label(RichText::new("older than").weak());
-                        ui.add(
-                            egui::DragValue::new(&mut app.settings.delete_after_days)
-                                .range(1..=365)
-                                .suffix(" days"),
-                        );
-                    }
-                });
-                ui.label(
-                    RichText::new("Deleted recordings go to the Recycle Bin.")
-                        .weak()
-                        .small(),
-                );
-            });
-            ui.add_space(GAP);
-        }
-
-        if tab == SettingsTab::Privacy {
-            card(ui, |ui| {
-                ui.label(RichText::new("Slowdown causes").font(font::semibold(16.0)));
-                let r = ui.checkbox(
-                    &mut app.settings.record_processes,
-                    "Record which programs were busy",
-                );
-                kit::changed_dot(
-                    ui,
-                    r.rect,
-                    app.settings.record_processes != base.record_processes,
-                );
-                ui.label(
-                    RichText::new(
-                        "Lets reports suggest what caused a slowdown, for example a browser using the processor while a game stuttered. Program names are written into the recording files on this PC and sent nowhere. Turn this off to record hardware readings only.",
-                    )
-                    .weak()
-                    .small(),
-                );
-            });
-            ui.add_space(GAP);
-        }
-
-        if tab == SettingsTab::Recording {
-            card(ui, |ui| {
-                ui.label(RichText::new("Frames per second").font(font::semibold(16.0)));
-                let r = ui.checkbox(
-                    &mut app.settings.record_fps,
-                    "Record FPS, 1% lows and stutters while heatlog runs as administrator",
-                );
-                kit::changed_dot(ui, r.rect, app.settings.record_fps != base.record_fps);
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(
-                            "heatlog reads frames through Intel's PresentMon, which watches the events Windows already reports about each frame. It never touches the game's process and draws no overlay, so it is designed to stay out of anti-cheat's way. Watching those events needs administrator rights, so FPS only appears when heatlog is started as administrator; it never asks on its own. The first time, heatlog downloads PresentMon (MIT licence) from Intel's GitHub release and checks it against a fixed checksum.",
-                        )
-                        .weak()
-                        .small(),
-                    )
-                    .wrap(),
-                );
-                if let Some(error) = app.info.as_ref().and_then(|i| i.fps_error.as_ref()) {
-                    ui.label(
-                        RichText::new(format!("Download failed: {error}")).color(pal(ui).amber),
-                    );
-                }
-            });
-            ui.add_space(GAP);
-        }
-
-        if tab == SettingsTab::General {
-            card(ui, |ui| {
-                ui.label(RichText::new("Notification area").font(font::semibold(16.0)));
-                let r = ui.label("When I close heatlog");
-                kit::changed_dot(ui, r.rect, app.settings.on_close != base.on_close);
-                use heatlog::config::OnClose;
-                if let Some(picked) = kit::segmented(
-                    ui,
-                    &[
-                        (OnClose::Ask, "Ask"),
-                        (OnClose::Tray, "Minimise to tray"),
-                        (OnClose::Exit, "Exit"),
-                    ],
-                    app.settings.on_close,
-                    ui.available_width().min(420.0),
-                ) {
-                    app.settings.on_close = picked;
-                }
-                ui.label(
-                    RichText::new(
-                        "Minimise to tray keeps heatlog running next to the clock; minimising the window goes there too.",
-                    )
-                    .weak()
-                    .small(),
-                );
-                ui.add_space(4.0);
-                let mut autostart = app.autostart;
-                if ui
-                    .checkbox(
-                        &mut autostart,
-                        "Start heatlog with Windows, in the notification area",
-                    )
-                    .changed()
+    let marked = SettingsTab::ALL.map(|(t, _, _)| t.changed(&app.settings, &base));
+    let width = ui.available_width();
+    let tabs_w = (width * 0.26).clamp(200.0, 300.0);
+    let gap = GAP * 2.0;
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = gap;
+        ui.allocate_ui_with_layout(
+            egui::vec2(tabs_w, 0.0),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                ui.set_width(tabs_w);
+                if let Some(picked) =
+                    kit::side_tabs(ui, &SettingsTab::ALL, app.settings_tab, &marked)
                 {
-                    match heatlog::autostart::set(autostart) {
-                        Ok(()) => app.autostart = autostart,
-                        Err(e) => app.error = Some(format!("could not change the setting: {e:#}")),
-                    }
+                    app.settings_tab = picked;
                 }
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(
-                            "From the icon next to the clock: open heatlog, start or stop recording, or quit. Auto-record keeps watching for your games while the window is closed. With \"Always start heatlog as administrator\" on, Windows asks for permission when you sign in.",
-                        )
-                        .weak()
-                        .small(),
-                    )
-                    .wrap(),
-                );
-            });
-            ui.add_space(GAP);
-        }
+            },
+        );
+        let content_w = width - tabs_w - gap;
+        ui.allocate_ui_with_layout(
+            egui::vec2(content_w, 0.0),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                ui.set_width(content_w);
+                nav = settings_tab(ui, app, &base);
+            },
+        );
+    });
+    nav
+}
 
-        if tab == SettingsTab::General {
-            card(ui, |ui| {
-                ui.label(RichText::new("Heat alerts").font(font::semibold(16.0)));
-                let r = ui.checkbox(
-                    &mut app.settings.heat_alerts,
-                    "Notify me while recording when the CPU or GPU runs at its heat limit",
-                );
-                kit::changed_dot(ui, r.rect, app.settings.heat_alerts != base.heat_alerts);
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(
-                            "A Windows notification when either chip stays within 3 °C of the point where it slows down, or the GPU says it is slowing down to cool off, for 10 seconds. At most one every 10 minutes. Windows can hide notifications while a game is fullscreen, depending on Focus settings.",
-                        )
-                        .weak()
-                        .small(),
-                    )
-                    .wrap(),
-                );
-            });
-            ui.add_space(GAP);
-        }
+/// A switch for a setting held in the draft until saved.
+fn switch(ui: &mut egui::Ui, on: &mut bool) {
+    kit::toggle(ui, on, true);
+}
 
-        if tab == SettingsTab::Updates {
+fn settings_tab(ui: &mut egui::Ui, app: &mut App, base: &crate::SettingsDraft) -> Option<Nav> {
+    let mut nav = None;
+    let s = &mut app.settings;
+    match app.settings_tab {
+        SettingsTab::General => {
+            kit::section(ui, icons::PALETTE, "Appearance");
             card(ui, |ui| {
-                ui.label(RichText::new("Updates").font(font::semibold(16.0)));
-                let r = ui.checkbox(
-                    &mut app.settings.check_updates,
-                    "Check GitHub for updates on start-up",
-                );
-                kit::changed_dot(ui, r.rect, app.settings.check_updates != base.check_updates);
-                let r = ui.checkbox(
-                    &mut app.settings.include_prereleases,
-                    "Include pre-releases (early versions, less tested)",
-                );
-                kit::changed_dot(
-                    ui,
-                    r.rect,
-                    app.settings.include_prereleases != base.include_prereleases,
-                );
-                ui.label(
-                    RichText::new(format!(
-                        "This version: {}. The check is the only internet request heatlog makes.",
-                        heatlog::update::current_version()
-                    ))
-                    .weak()
-                    .small(),
-                );
-            });
-            ui.add_space(GAP);
-        }
-
-        if tab == SettingsTab::Sensors {
-            card(ui, |ui| {
-                ui.label(RichText::new("CPU temperature").font(font::semibold(16.0)));
-                match app.info.as_ref().and_then(|i| i.cpu_temp_source) {
-                    Some(source) => {
-                        ui.label(format!("Reading from {source}."));
-                    }
-                    None => {
-                        ui.label(RichText::new("No source found.").weak());
-                    }
-                }
-                ui.add_space(4.0);
-                let r = ui.label(RichText::new("Read it from").weak().small());
-                kit::changed_dot(
-                    ui,
-                    r.rect,
-                    !app.settings
-                        .temp_source
-                        .eq_ignore_ascii_case(&base.temp_source),
-                );
-                for (value, label) in [
-                    ("auto", "Whichever works best"),
-                    ("pawnio", "PawnIO (needs heatlog as administrator)"),
-                    ("librehardwaremonitor", "LibreHardwareMonitor"),
-                    ("hwinfo", "HWiNFO"),
-                ] {
-                    let mut picked = app.settings.temp_source.eq_ignore_ascii_case(value);
-                    if ui.radio(picked, label).clicked() {
-                        picked = true;
-                    }
-                    if picked && !app.settings.temp_source.eq_ignore_ascii_case(value) {
-                        app.settings.temp_source = value.to_string();
-                    }
-                }
-                ui.label(
-                    RichText::new(
-                        "A named source is the only one heatlog tries, so it stays silent rather \
-                         than quietly using another one.",
-                    )
-                    .weak()
-                    .small(),
-                );
+                kit::eyebrow(ui, "Theme");
                 ui.add_space(6.0);
-                if ui.button("Open setup").clicked() {
-                    nav = Some(Nav::Page(Page::TempSetup));
+                if let Some(choice) = kit::segmented(ui, &theme::Choice::ALL, app.theme, 300.0) {
+                    app.set_theme(ui.ctx(), choice);
                 }
+                ui.add_space(6.0);
+                ui.label(kit::muted(
+                    ui,
+                    "System follows Windows' light or dark setting and switches with it.",
+                ));
             });
-            ui.add_space(GAP);
-        }
+            ui.add_space(GAP + 8.0);
 
-        if tab == SettingsTab::Sensors {
+            kit::section(ui, icons::APP_WINDOW, "Window");
             card(ui, |ui| {
-                ui.label(RichText::new("Administrator rights").font(font::semibold(16.0)));
-                let elevated = app
-                    .info
-                    .as_ref()
-                    .map_or_else(heatlog::elevate::is_elevated, |i| i.caps.elevated);
-                ui.label(
-                    RichText::new(match elevated {
-                        true => "heatlog is running as administrator, so it can read the CPU's own temperature through PawnIO.",
-                        false => "heatlog is running normally. PawnIO's driver only answers programs with administrator rights, so CPU temperature comes from LibreHardwareMonitor or HWiNFO instead.",
-                    })
-                    .weak()
-                    .small(),
+                use heatlog::config::OnClose;
+                kit::setting_row(
+                    ui,
+                    "When I close heatlog",
+                    "Minimise to tray keeps heatlog running next to the clock, and auto-record \
+                     keeps working.",
+                    app.settings.on_close != base.on_close,
+                    340.0,
+                    |ui| {
+                        if let Some(picked) = kit::segmented(
+                            ui,
+                            &[
+                                (OnClose::Ask, "Ask"),
+                                (OnClose::Tray, "Minimise to tray"),
+                                (OnClose::Exit, "Exit"),
+                            ],
+                            app.settings.on_close,
+                            340.0,
+                        ) {
+                            app.settings.on_close = picked;
+                        }
+                    },
                 );
-                ui.add_space(4.0);
+                kit::row_rule(ui);
+                let mut autostart = app.autostart;
+                kit::setting_row(
+                    ui,
+                    "Start with Windows",
+                    "Opens quietly in the notification area when you sign in.",
+                    false,
+                    60.0,
+                    |ui| {
+                        if kit::toggle(ui, &mut autostart, true).changed() {
+                            match heatlog::autostart::set(autostart) {
+                                Ok(()) => app.autostart = autostart,
+                                Err(e) => {
+                                    app.error = Some(format!("could not change the setting: {e:#}"))
+                                }
+                            }
+                        }
+                    },
+                );
+                kit::row_rule(ui);
                 let mut always = app.always_admin;
-                if ui
-                    .checkbox(&mut always, "Always start heatlog as administrator")
-                    .changed()
-                {
+                let mut flipped = false;
+                kit::setting_row(
+                    ui,
+                    "Always start as administrator",
+                    "Needed for CPU temperature and FPS. Windows asks for permission each time \
+                     heatlog starts.",
+                    false,
+                    60.0,
+                    |ui| flipped = kit::toggle(ui, &mut always, true).changed(),
+                );
+                if flipped {
                     match heatlog::elevate::set_always_elevated(always) {
                         Ok(()) => {
                             app.always_admin = always;
@@ -1388,79 +1085,409 @@ pub fn settings(ui: &mut egui::Ui, app: &mut App) -> Option<Nav> {
                         Err(e) => app.error = Some(format!("could not change the setting: {e:#}")),
                     }
                 }
-                ui.label(
-                    RichText::new(
-                        "Windows will show its permission prompt each time heatlog starts, at sign-in too if heatlog starts with Windows.",
-                    )
-                    .weak()
-                    .small(),
-                );
-                if !elevated {
-                    ui.add_space(4.0);
-                    ui.add_enabled_ui(app.recording.is_none(), |ui| {
-                        if ui
-                            .button("Restart as administrator now")
-                            .on_disabled_hover_text("Not while a recording is running")
-                            .clicked()
-                        {
-                            app.restart_as_admin();
-                        }
-                    });
-                }
             });
-            ui.add_space(GAP);
+            ui.add_space(GAP + 8.0);
+
+            kit::section(ui, icons::BELL, "Alerts");
+            card(ui, |ui| {
+                kit::setting_row(
+                    ui,
+                    "Heat alerts while recording",
+                    "A notification when the CPU or GPU stays at its heat limit for 10 seconds. \
+                     At most one every 10 minutes.",
+                    app.settings.heat_alerts != base.heat_alerts,
+                    60.0,
+                    |ui| switch(ui, &mut app.settings.heat_alerts),
+                );
+            });
         }
 
-        if tab == SettingsTab::Sensors {
+        SettingsTab::Games => {
+            kit::section(ui, icons::GAME_CONTROLLER, "Your games");
             card(ui, |ui| {
-                ui.label(RichText::new("PawnIO driver safety").font(font::semibold(16.0)));
-                let r = ui.checkbox(
-                    &mut app.settings.pawnio_safety_check,
-                    "Check the PawnIO driver before reading hardware through it",
+                ui.add(
+                    egui::Label::new(kit::muted(
+                        ui,
+                        "Auto-record starts when one of these opens. Every recording, manual \
+                         ones too, is named after the game and leaves out the time you alt-tab \
+                         away from it. Find a game's process name in Task Manager (Details tab, \
+                         Name column) while it is running.",
+                    ))
+                    .wrap(),
                 );
-                kit::changed_dot(
+                ui.add_space(8.0);
+                your_games_list(ui, app, base);
+            });
+        }
+
+        SettingsTab::Recording => {
+            kit::section(ui, icons::RECORD, "Recording");
+            card(ui, |ui| {
+                kit::setting_row(
                     ui,
-                    r.rect,
-                    app.settings.pawnio_safety_check != base.pawnio_safety_check,
+                    "Time between samples",
+                    "How often heatlog reads the sensors while recording.",
+                    s.interval_secs != base.interval_secs,
+                    120.0,
+                    |ui| {
+                        ui.add(
+                            egui::DragValue::new(&mut s.interval_secs)
+                                .range(1..=60)
+                                .suffix(" s"),
+                        );
+                    },
                 );
-                ui.label(
-                    RichText::new(
-                        "Before using PawnIO, heatlog asks Windows whether the driver loaded at \
-                         all, looks for published advisories naming it, and checks heatlog's own \
-                         list of versions to avoid. Anything wrong, unknown or unreachable means \
-                         heatlog falls back to LibreHardwareMonitor or HWiNFO. Switching this off \
-                         means heatlog never uses PawnIO at all. It is not the update check: \
-                         turning updates off leaves this on.",
-                    )
-                    .weak()
-                    .small(),
+                kit::row_rule(ui);
+                kit::setting_row(
+                    ui,
+                    "Record FPS, 1% lows and stutters",
+                    "Through Intel's PresentMon, which watches the events Windows already \
+                     reports about each frame. It never touches the game's process and draws no \
+                     overlay. Needs heatlog running as administrator; the first time, heatlog \
+                     downloads PresentMon (MIT licence) from Intel's GitHub release and checks \
+                     it against a fixed checksum.",
+                    s.record_fps != base.record_fps,
+                    60.0,
+                    |ui| switch(ui, &mut s.record_fps),
+                );
+                if let Some(error) = app.info.as_ref().and_then(|i| i.fps_error.as_ref()) {
+                    ui.label(
+                        RichText::new(format!("Download failed: {error}")).color(pal(ui).amber),
+                    );
+                }
+            });
+        }
+
+        SettingsTab::Sensors => {
+            kit::section(ui, icons::THERMOMETER_SIMPLE, "CPU temperature");
+            card(ui, |ui| {
+                let reading = match app.info.as_ref().and_then(|i| i.cpu_temp_source) {
+                    Some(source) => format!("Reading from {source}."),
+                    None => "No source found.".to_string(),
+                };
+                kit::setting_row(
+                    ui,
+                    "Read it from",
+                    &format!(
+                        "{reading} A named source is the only one heatlog tries, so it stays \
+                         silent rather than quietly using another one."
+                    ),
+                    !s.temp_source.eq_ignore_ascii_case(&base.temp_source),
+                    140.0,
+                    |ui| {
+                        if kit::outline_button(ui, "Open setup").clicked() {
+                            nav = Some(Nav::Page(Page::TempSetup));
+                        }
+                    },
                 );
                 ui.add_space(4.0);
-                ui.add_enabled_ui(app.settings.pawnio_safety_check, |ui| {
-                    let r = ui.checkbox(
-                        &mut app.settings.pawnio_if_heatlog_unmaintained,
-                        "Keep using PawnIO even if heatlog stops being updated",
-                    );
-                    kit::changed_dot(
-                        ui,
-                        r.rect,
-                        app.settings.pawnio_if_heatlog_unmaintained
-                            != base.pawnio_if_heatlog_unmaintained,
-                    );
-                });
-                ui.label(
-                    RichText::new(
-                        "heatlog stops using the driver if heatlog itself has had no release for \
-                         over a year, because an app nobody maintains cannot promise a kernel \
-                         driver is still safe.",
-                    )
-                    .weak()
-                    .small(),
+                for (value, label) in [
+                    ("auto", "Whichever works best"),
+                    ("pawnio", "PawnIO (needs heatlog as administrator)"),
+                    ("librehardwaremonitor", "LibreHardwareMonitor"),
+                    ("hwinfo", "HWiNFO"),
+                ] {
+                    let picked = s.temp_source.eq_ignore_ascii_case(value);
+                    if ui.radio(picked, label).clicked() && !picked {
+                        s.temp_source = value.to_string();
+                    }
+                }
+            });
+            ui.add_space(GAP + 8.0);
+
+            kit::section(ui, icons::SHIELD_CHECK, "Administrator rights");
+            card(ui, |ui| {
+                let elevated = app
+                    .info
+                    .as_ref()
+                    .map_or_else(heatlog::elevate::is_elevated, |i| i.caps.elevated);
+                let mut restart = false;
+                kit::setting_row(
+                    ui,
+                    match elevated {
+                        true => "Running as administrator",
+                        false => "Running normally",
+                    },
+                    match elevated {
+                        true => "heatlog can read the CPU's own temperature through PawnIO.",
+                        false => {
+                            "PawnIO's driver only answers programs with administrator \
+                                  rights, so CPU temperature comes from LibreHardwareMonitor or \
+                                  HWiNFO instead. \"Always start as administrator\" is under \
+                                  General."
+                        }
+                    },
+                    false,
+                    if elevated { 0.0 } else { 220.0 },
+                    |ui| {
+                        if !elevated {
+                            ui.add_enabled_ui(app.recording.is_none(), |ui| {
+                                restart = kit::outline_button(ui, "Restart as administrator")
+                                    .on_disabled_hover_text("Not while a recording is running")
+                                    .clicked();
+                            });
+                        }
+                    },
+                );
+                if restart {
+                    app.restart_as_admin();
+                }
+            });
+            ui.add_space(GAP + 8.0);
+
+            kit::section(ui, icons::SHIELD_WARNING, "PawnIO driver safety");
+            let s = &mut app.settings;
+            card(ui, |ui| {
+                kit::setting_row(
+                    ui,
+                    "Check the PawnIO driver before using it",
+                    "Before using PawnIO, heatlog asks Windows whether the driver loaded at all, \
+                     looks for published advisories naming it, and checks heatlog's own list of \
+                     versions to avoid. Anything wrong, unknown or unreachable means heatlog \
+                     falls back to LibreHardwareMonitor or HWiNFO. Off means heatlog never uses \
+                     PawnIO at all.",
+                    s.pawnio_safety_check != base.pawnio_safety_check,
+                    60.0,
+                    |ui| switch(ui, &mut s.pawnio_safety_check),
+                );
+                kit::row_rule(ui);
+                let enabled = s.pawnio_safety_check;
+                kit::setting_row(
+                    ui,
+                    "Keep using PawnIO if heatlog stops being updated",
+                    "Otherwise heatlog stops using the driver if heatlog itself has had no \
+                     release for over a year: an app nobody maintains cannot promise a kernel \
+                     driver is still safe.",
+                    s.pawnio_if_heatlog_unmaintained != base.pawnio_if_heatlog_unmaintained,
+                    60.0,
+                    |ui| {
+                        kit::toggle(ui, &mut s.pawnio_if_heatlog_unmaintained, enabled);
+                    },
+                );
+            });
+        }
+
+        SettingsTab::Updates => {
+            kit::section(ui, icons::DOWNLOAD_SIMPLE, "Updates");
+            card(ui, |ui| {
+                kit::setting_row(
+                    ui,
+                    "Check for updates on start-up",
+                    "Asks GitHub for a newer heatlog. The only internet request heatlog makes.",
+                    s.check_updates != base.check_updates,
+                    60.0,
+                    |ui| switch(ui, &mut s.check_updates),
+                );
+                kit::row_rule(ui);
+                kit::setting_row(
+                    ui,
+                    "Include pre-releases",
+                    "Early versions, less tested.",
+                    s.include_prereleases != base.include_prereleases,
+                    60.0,
+                    |ui| switch(ui, &mut s.include_prereleases),
+                );
+                kit::row_rule(ui);
+                ui.label(kit::muted(
+                    ui,
+                    format!("This version: {}", heatlog::update::current_version()),
+                ));
+            });
+        }
+
+        SettingsTab::Privacy => {
+            kit::section(ui, icons::HARD_DRIVES, "Storage");
+            let used = app.recordings.bytes;
+            let count = app.recordings.rows.len();
+            card(ui, |ui| {
+                let mut enabled = s.delete_after_days > 0;
+                kit::setting_row(
+                    ui,
+                    "Auto-delete old recordings",
+                    &format!(
+                        "{count} recordings, {:.1} MB on disk. Deleted recordings go to the \
+                         Recycle Bin.",
+                        used as f64 / (1024.0 * 1024.0)
+                    ),
+                    s.delete_after_days != base.delete_after_days,
+                    220.0,
+                    |ui| {
+                        if kit::toggle(ui, &mut enabled, true).changed() {
+                            s.delete_after_days = if enabled { 30 } else { 0 };
+                        }
+                        if enabled {
+                            ui.add(
+                                egui::DragValue::new(&mut s.delete_after_days)
+                                    .range(1..=365)
+                                    .prefix("after ")
+                                    .suffix(" days"),
+                            );
+                        }
+                    },
+                );
+            });
+            ui.add_space(GAP + 8.0);
+            kit::section(ui, icons::MAGNIFYING_GLASS, "Slowdown causes");
+            card(ui, |ui| {
+                kit::setting_row(
+                    ui,
+                    "Record which programs were busy",
+                    "Lets reports suggest what caused a slowdown, for example a browser using \
+                     the processor while a game stuttered. Program names stay in the recording \
+                     files on this PC and are sent nowhere. Off records hardware readings only.",
+                    s.record_processes != base.record_processes,
+                    60.0,
+                    |ui| switch(ui, &mut s.record_processes),
                 );
             });
         }
     }
+    ui.add_space(GAP + 8.0);
+    config_footer(ui);
     nav
+}
+
+/// Where the settings live, with a button to open the folder.
+fn config_footer(ui: &mut egui::Ui) {
+    let p = pal(ui);
+    let path = heatlog::config::config_path().ok();
+    egui::Frame::none()
+        .stroke(egui::Stroke::new(1.0_f32, p.border))
+        .rounding(theme::CARD_ROUNDING)
+        .inner_margin(egui::Margin::symmetric(20.0, 14.0))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                ui.label(RichText::new(icons::FOLDER).color(p.muted));
+                ui.label(kit::muted(ui, "Settings are saved in"));
+                ui.label(
+                    RichText::new(r"%APPDATA%\heatlog\config.toml")
+                        .font(font::mono(13.0))
+                        .color(p.text),
+                );
+                if let Some(dir) = path.as_ref().and_then(|p| p.parent()) {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if kit::outline_button(ui, "Open folder").clicked() {
+                            heatlog::shell::open(dir);
+                        }
+                    });
+                }
+            });
+        });
+}
+
+/// The Your games list: one editable line per game, a line to type a new
+/// one, and the two pickers.
+fn your_games_list(ui: &mut egui::Ui, app: &mut App, base: &crate::SettingsDraft) {
+    let mut remove = None;
+    for (i, game) in app.settings.games.iter_mut().enumerate() {
+        ui.horizontal(|ui| {
+            let r = kit::text_field(ui, game, "", FIELD_W);
+            kit::changed_dot(ui, r.rect, base.games.get(i) != Some(game));
+            if kit::outline_button(ui, icons::TRASH)
+                .on_hover_text("Take it off the list")
+                .clicked()
+            {
+                remove = Some(i);
+            }
+        });
+    }
+    if let Some(i) = remove {
+        app.settings.games.remove(i);
+    }
+    ui.horizontal(|ui| {
+        let hint = kit::text_field(ui, &mut app.settings.new_game, "RainbowSix.exe", FIELD_W);
+        let submitted = hint.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if (kit::outline_button(ui, "Add").clicked() || submitted)
+            && !app.settings.new_game.trim().is_empty()
+        {
+            let name = app.settings.new_game.trim().to_string();
+            app.settings.games.push(name);
+            app.settings.new_game.clear();
+        }
+    });
+    let mut picked = None;
+    ui.horizontal(|ui| {
+        let listed = |exe: &str| {
+            app.settings
+                .games
+                .iter()
+                .any(|g| g.eq_ignore_ascii_case(exe))
+        };
+        kit::dropdown(
+            ui,
+            &format!(
+                "{}  Choose a game from your library...",
+                icons::GAME_CONTROLLER
+            ),
+            FIELD_W,
+            |ui| {
+                if !app.library.loaded {
+                    app.library.load_once(ui.ctx());
+                    ui.label(kit::muted(ui, "Looking for games..."));
+                    return;
+                }
+                let choices: Vec<_> = app
+                    .library
+                    .games
+                    .iter()
+                    .filter_map(|g| Some((g.name.as_str(), g.exe.as_deref()?)))
+                    .filter(|(_, exe)| !listed(exe))
+                    .collect();
+                if choices.is_empty() {
+                    ui.label(kit::muted(
+                        ui,
+                        "Every game the Library knows is listed already.",
+                    ));
+                }
+                for (name, exe) in choices {
+                    let text = format!("{name}  ({exe})");
+                    let icon = app.library.icons.get(name);
+                    if picker_item(ui, icon, icons::GAME_CONTROLLER, &text).clicked() {
+                        picked = Some(exe.to_string());
+                        ui.close_menu();
+                    }
+                }
+            },
+        );
+        let menu = kit::dropdown(
+            ui,
+            &format!("{}  Choose a running program...", icons::APP_WINDOW),
+            FIELD_W,
+            |ui| {
+                let ctx = ui.ctx().clone();
+                let running = app.running_windows.get_or_insert_with(|| {
+                    heatlog::sensors::focus::running_windows()
+                        .into_iter()
+                        .map(|(exe, window)| {
+                            let window = windows::Win32::Foundation::HWND(window as *mut _);
+                            let icon = crate::exe_icon::of_window(window)
+                                .map(|px| crate::library::texture(&ctx, &exe, px));
+                            (exe, icon)
+                        })
+                        .collect()
+                });
+                let choices: Vec<_> = running.iter().filter(|(exe, _)| !listed(exe)).collect();
+                if choices.is_empty() {
+                    ui.label(kit::muted(ui, "Start the game, then look here again."));
+                }
+                for (exe, icon) in choices {
+                    if picker_item(ui, icon.as_ref(), icons::APP_WINDOW, exe).clicked() {
+                        picked = Some(exe.clone());
+                        ui.close_menu();
+                    }
+                }
+            },
+        );
+        // Read again each time the menu opens, not every frame.
+        if menu.inner.is_none() {
+            app.running_windows = None;
+        }
+    });
+    if let Some(exe) = picked {
+        app.settings.games.push(exe);
+    }
 }
 
 /// Width of the Your games text boxes and pickers.
@@ -1516,7 +1543,7 @@ mod tests {
             assert!(now != saved, "edit {i} changed nothing");
             let marked = SettingsTab::ALL
                 .iter()
-                .filter(|(t, _)| t.changed(&now, &saved))
+                .filter(|(t, _, _)| t.changed(&now, &saved))
                 .count();
             assert_eq!(marked, 1, "edit {i} marks {marked} tabs");
         }
