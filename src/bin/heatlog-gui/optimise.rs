@@ -259,9 +259,8 @@ pub fn page(ui: &mut Ui, app: &mut App) {
         });
         ui.add_space(GAP);
     }
-    // Two columns when there's room. The cards in a row share a height
-    // (the taller one's, from the last frame), so the rows line up and
-    // opening "What exactly it does" grows its whole row.
+    // Two columns when there's room. The cards in a row share the taller
+    // one's closed height, from the last frame, so the rows line up.
     let columns = if ui.available_width() >= 900.0 { 2 } else { 1 };
     let focus = &mut opt.focus;
     let restore_point = opt.restore_point;
@@ -442,7 +441,7 @@ fn card(
         if let Some(reason) = state.and_then(|s| s.blocked) {
             ui.label(RichText::new(reason).color(p.amber));
         }
-        egui::CollapsingHeader::new("What exactly it does")
+        let details = egui::CollapsingHeader::new("What exactly it does")
             .id_salt(tweak.id)
             .show(ui, |ui| {
                 ui.label(RichText::new(tweak.what).color(p.text));
@@ -464,16 +463,19 @@ fn card(
             ui.add_space(4.0);
             restart = kit::outline_button(ui, "Restart heatlog as administrator").clicked();
         }
-        // Measured before stretching to the row's height, so a row can
-        // shrink again when a card folds shut.
-        let natural = ui.min_rect().height();
+        let full = ui.min_rect().height();
+        // The row lines up on its cards' closed height: an opened "What
+        // exactly it does" makes only its own card taller.
+        let opened = details
+            .body_response
+            .map_or(0.0, |r| r.rect.height() + ui.spacing().item_spacing.y);
         // Padding, not set_min_height, which counts from the content's end.
         // The space brings its own item gap, so that comes off it.
-        let short = min_height - natural - ui.spacing().item_spacing.y;
+        let short = min_height - full - ui.spacing().item_spacing.y;
         if short > 0.0 {
             ui.add_space(short);
         }
-        natural
+        full - opened
     });
     if *focus == Some(tweak.id) {
         let rect = egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=ui.cursor().top());

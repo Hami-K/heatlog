@@ -1408,10 +1408,14 @@ fn config_footer(ui: &mut egui::Ui) {
 /// The Your games list: one editable line per game, a line to type a new
 /// one, and the two pickers.
 fn your_games_list(ui: &mut egui::Ui, app: &mut App, base: &crate::SettingsDraft) {
+    // Narrower than FIELD_W when the window is: two fixed-width pickers
+    // side by side pushed the whole tab past the window's edge.
+    let field_w = (ui.available_width() - 90.0).clamp(160.0, FIELD_W);
+    let picker_w = ((ui.available_width() - 12.0) / 2.0).clamp(160.0, FIELD_W);
     let mut remove = None;
     for (i, game) in app.settings.games.iter_mut().enumerate() {
         ui.horizontal(|ui| {
-            let r = kit::text_field(ui, game, "", FIELD_W);
+            let r = kit::text_field(ui, game, "", field_w);
             kit::changed_dot(ui, r.rect, base.games.get(i) != Some(game));
             if kit::outline_button(ui, icons::TRASH)
                 .on_hover_text("Take it off the list")
@@ -1425,7 +1429,7 @@ fn your_games_list(ui: &mut egui::Ui, app: &mut App, base: &crate::SettingsDraft
         app.settings.games.remove(i);
     }
     ui.horizontal(|ui| {
-        let hint = kit::text_field(ui, &mut app.settings.new_game, "RainbowSix.exe", FIELD_W);
+        let hint = kit::text_field(ui, &mut app.settings.new_game, "RainbowSix.exe", field_w);
         let submitted = hint.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         if (kit::outline_button(ui, "Add").clicked() || submitted)
             && !app.settings.new_game.trim().is_empty()
@@ -1449,7 +1453,7 @@ fn your_games_list(ui: &mut egui::Ui, app: &mut App, base: &crate::SettingsDraft
                 "{}  Choose a game from your library...",
                 icons::GAME_CONTROLLER
             ),
-            FIELD_W,
+            picker_w,
             |ui| {
                 if !app.library.loaded {
                     app.library.load_once(ui.ctx());
@@ -1482,7 +1486,7 @@ fn your_games_list(ui: &mut egui::Ui, app: &mut App, base: &crate::SettingsDraft
         let menu = kit::dropdown(
             ui,
             &format!("{}  Choose a running program...", icons::APP_WINDOW),
-            FIELD_W,
+            picker_w,
             |ui| {
                 let ctx = ui.ctx().clone();
                 let running = app.running_windows.get_or_insert_with(|| {
