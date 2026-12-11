@@ -10,14 +10,20 @@ use egui_phosphor::regular as icons;
 use heatlog::library::{self, saved, Game, Launcher};
 use heatlog::tweaks;
 
+use crate::exe_icon;
 use crate::kit;
 use crate::theme::{font, pal, GAP};
 use crate::{App, Nav};
 
+/// The games, and each one's icon if its program had one.
+type Found = (Vec<Game>, Vec<Option<exe_icon::Pixels>>);
+
 #[derive(Default)]
 pub struct Library {
     pub games: Vec<Game>,
-    rx: Option<Receiver<Vec<Game>>>,
+    /// Each game's icon, by name, read from its program on disk.
+    pub icons: std::collections::HashMap<String, egui::TextureHandle>,
+    rx: Option<Receiver<Found>>,
     pub loaded: bool,
     /// The game whose page is open, by name.
     pub open: Option<String>,
@@ -56,14 +62,24 @@ impl Library {
         let (tx, rx) = mpsc::channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(library::games());
+            let games = library::games();
+            let icons = games
+                .iter()
+                .map(|g| library::exe_path(g).and_then(|exe| exe_icon::of_exe(&exe)))
+                .collect();
+            let _ = tx.send((games, icons));
             ctx.request_repaint();
         });
         self.rx = Some(rx);
     }
 
-    pub fn drain(&mut self) {
-        if let Some(games) = self.rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+    pub fn drain(&mut self, ctx: &egui::Context) {
+        if let Some((games, icons)) = self.rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.icons = games
+                .iter()
+                .zip(icons)
+                .filter_map(|(g, icon)| Some((g.name.clone(), texture(ctx, &g.name, icon?))))
+                .collect();
             self.games = games;
             self.loaded = true;
             self.rx = None;
@@ -91,6 +107,31 @@ impl Library {
                 None
             }
             Err(e) => Some(format!("could not save the library: {e:#}")),
+        }
+    }
+}
+
+pub fn texture(
+    ctx: &egui::Context,
+    name: &str,
+    (w, h, rgba): exe_icon::Pixels,
+) -> egui::TextureHandle {
+    let image = egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba);
+    ctx.load_texture(format!("icon-{name}"), image, egui::TextureOptions::LINEAR)
+}
+
+/// A program's icon at `size`, or the same space left empty.
+pub fn icon(ui: &mut Ui, texture: Option<&egui::TextureHandle>, size: f32) {
+    match texture {
+        Some(t) => {
+            ui.add(egui::Image::new(t).fit_to_exact_size(egui::vec2(size, size)));
+        }
+        None => {
+            ui.label(
+                RichText::new(icons::GAME_CONTROLLER)
+                    .size(size * 0.8)
+                    .color(pal(ui).muted),
+            );
         }
     }
 }
@@ -187,6 +228,7 @@ pub fn library(ui: &mut Ui, app: &mut App) -> Option<Nav> {
                 ui.separator();
             }
             ui.horizontal(|ui| {
+                icon(ui, app.library.icons.get(&game.name), 32.0);
                 ui.vertical(|ui| {
                     let title = ui.add(
                         egui::Label::new(

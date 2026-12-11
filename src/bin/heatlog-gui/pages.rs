@@ -964,7 +964,8 @@ pub fn settings(ui: &mut egui::Ui, app: &mut App) -> Option<Nav> {
                             ));
                         }
                         for (name, exe) in choices {
-                            if ui.button(format!("{name}  ({exe})")).clicked() {
+                            let text = format!("{name}  ({exe})");
+                            if picker_item(ui, app.library.icons.get(name), &text).clicked() {
                                 picked = Some(exe.to_string());
                                 ui.close_menu();
                             }
@@ -973,16 +974,25 @@ pub fn settings(ui: &mut egui::Ui, app: &mut App) -> Option<Nav> {
                 );
                 let menu =
                     ui.menu_button(format!("{} Pick from running", icons::APP_WINDOW), |ui| {
-                        let running = app
-                            .running_windows
-                            .get_or_insert_with(heatlog::sensors::focus::running_windows);
-                        let choices: Vec<&String> =
-                            running.iter().filter(|exe| !listed(exe)).collect();
+                        let ctx = ui.ctx().clone();
+                        let running = app.running_windows.get_or_insert_with(|| {
+                            heatlog::sensors::focus::running_windows()
+                                .into_iter()
+                                .map(|(exe, window)| {
+                                    let window = windows::Win32::Foundation::HWND(window as *mut _);
+                                    let icon = crate::exe_icon::of_window(window)
+                                        .map(|px| crate::library::texture(&ctx, &exe, px));
+                                    (exe, icon)
+                                })
+                                .collect()
+                        });
+                        let choices: Vec<_> =
+                            running.iter().filter(|(exe, _)| !listed(exe)).collect();
                         if choices.is_empty() {
                             ui.label(kit::muted(ui, "Start the game, then look here again."));
                         }
-                        for exe in choices {
-                            if ui.button(exe).clicked() {
+                        for (exe, icon) in choices {
+                            if picker_item(ui, icon.as_ref(), exe).clicked() {
                                 picked = Some(exe.clone());
                                 ui.close_menu();
                             }
@@ -1340,4 +1350,19 @@ pub fn settings(ui: &mut egui::Ui, app: &mut App) -> Option<Nav> {
         });
     }
     nav
+}
+
+/// One choice in a game picker: the program's icon, then its name.
+fn picker_item(
+    ui: &mut egui::Ui,
+    icon: Option<&egui::TextureHandle>,
+    text: &str,
+) -> egui::Response {
+    match icon {
+        Some(t) => ui.add(egui::Button::image_and_text(
+            egui::Image::new(t).fit_to_exact_size(egui::vec2(16.0, 16.0)),
+            text,
+        )),
+        None => ui.button(text),
+    }
 }

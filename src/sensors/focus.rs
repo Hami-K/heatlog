@@ -102,9 +102,9 @@ const SHELL: &[&str] = &[
 ];
 
 /// The programs with a visible, titled, top-level window right now, by
-/// name, for "Pick from running". Names come from the process list; no
-/// process is opened.
-pub fn running_windows() -> Vec<String> {
+/// name with one of their windows, for "Pick from running". Names come
+/// from the process list; no process is opened.
+pub fn running_windows() -> Vec<(String, isize)> {
     use windows::Win32::Foundation::BOOL;
     use windows::Win32::Foundation::{HWND, LPARAM};
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -116,7 +116,7 @@ pub fn running_windows() -> Vec<String> {
         // SAFETY: `pids` is the Vec passed below, alive for the whole
         // EnumWindows call; the rest are read-only window queries.
         unsafe {
-            let pids = &mut *(pids.0 as *mut Vec<u32>);
+            let pids = &mut *(pids.0 as *mut Vec<(u32, isize)>);
             let tool = GetWindowLongW(window, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0 != 0;
             let owned = GetWindow(window, GW_OWNER).is_ok_and(|o| !o.is_invalid());
             if IsWindowVisible(window).as_bool()
@@ -126,34 +126,45 @@ pub fn running_windows() -> Vec<String> {
             {
                 let mut pid = 0;
                 GetWindowThreadProcessId(window, Some(&mut pid));
-                if pid != 0 && !pids.contains(&pid) {
-                    pids.push(pid);
+                if pid != 0 && !pids.iter().any(|(p, _)| *p == pid) {
+                    pids.push((pid, window.0 as isize));
                 }
             }
         }
         true.into()
     }
 
-    let mut pids: Vec<u32> = Vec::new();
-    // SAFETY: the callback only touches `pids` while EnumWindows runs.
-    let _ = unsafe { EnumWindows(Some(each), LPARAM(&mut pids as *mut Vec<u32> as isize)) };
-    let pids: Vec<Pid> = pids.into_iter().map(Pid::from_u32).collect();
+    let mut found: Vec<(u32, isize)> = Vec::new();
+    // SAFETY: the callback only touches `found` while EnumWindows runs.
+    let _ = unsafe {
+        EnumWindows(
+            Some(each),
+            LPARAM(&mut found as *mut Vec<(u32, isize)> as isize),
+        )
+    };
+    let pids: Vec<Pid> = found.iter().map(|(p, _)| Pid::from_u32(*p)).collect();
     let mut sys = System::new();
     sys.refresh_processes_specifics(
         ProcessesToUpdate::Some(&pids),
         true,
         sysinfo::ProcessRefreshKind::nothing(),
     );
-    let mut names: Vec<String> = pids
+    let mut names: Vec<(String, isize)> = found
         .iter()
-        .filter_map(|pid| sys.process(*pid))
-        .map(|p| p.name().to_string_lossy().into_owned())
-        .filter(|n| {
+        .filter_map(|(pid, window)| {
+            let name = sys
+                .process(Pid::from_u32(*pid))?
+                .name()
+                .to_string_lossy()
+                .into_owned();
+            Some((name, *window))
+        })
+        .filter(|(n, _)| {
             !super::presentmon::not_a_game(n) && !SHELL.iter().any(|s| s.eq_ignore_ascii_case(n))
         })
         .collect();
-    names.sort_by_key(|n| n.to_lowercase());
-    names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+    names.sort_by_key(|(n, _)| n.to_lowercase());
+    names.dedup_by(|a, b| a.0.eq_ignore_ascii_case(&b.0));
     names
 }
 

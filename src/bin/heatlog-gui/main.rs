@@ -7,6 +7,7 @@ mod alert;
 mod chart;
 mod close;
 mod compare;
+mod exe_icon;
 mod hold;
 mod kit;
 mod library;
@@ -319,7 +320,7 @@ pub struct App {
     pub library: library::Library,
     /// "Pick from running": the programs with windows, read when its menu
     /// opens.
-    pub running_windows: Option<Vec<String>>,
+    pub running_windows: Option<Vec<(String, Option<egui::TextureHandle>)>>,
     pub view: Option<Box<view::Loaded>>,
     /// Recordings ticked for comparison, while picking; then the two side by side.
     pub picking: Option<Vec<PathBuf>>,
@@ -954,7 +955,7 @@ impl eframe::App for App {
         self.pace_frame();
         self.drain_events(ctx);
         self.recordings.drain();
-        self.library.drain();
+        self.library.drain(ctx);
         #[cfg(feature = "shots")]
         if self.splash.is_none() {
             shots::tick(self, ctx);
