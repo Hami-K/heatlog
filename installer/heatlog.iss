@@ -75,7 +75,7 @@ procedure RepointShortcuts(Folder: String);
 var
   Shell, Link: Variant;
   Found: TFindRec;
-  Old: String;
+  Old, Target, Icon: String;
 begin
   Old := ExpandConstant('{app}\') + OldApp;
   if not FindFirst(Folder + '\*.lnk', Found) then
@@ -85,9 +85,11 @@ begin
     repeat
       try
         Link := Shell.CreateShortcut(Folder + '\' + Found.Name);
-        if CompareText(Link.TargetPath, Old) = 0 then begin
+        Target := Link.TargetPath;
+        Icon := Link.IconLocation;
+        if CompareText(Target, Old) = 0 then begin
           Link.TargetPath := ExpandConstant('{app}\heatlog.exe');
-          if Pos(Lowercase(OldApp), Lowercase(Link.IconLocation)) > 0 then
+          if Pos(Lowercase(OldApp), Lowercase(Icon)) > 0 then
             Link.IconLocation := ExpandConstant('{app}\heatlog.exe') + ',0';
           Link.Save;
         end;
