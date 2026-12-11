@@ -18,11 +18,27 @@ permissions:
   id-token: write
 
 concurrency:
-  group: pages
+  # The release hand-off has a group of its own, so the run it starts
+  # doesn't cancel it.
+  group: pages-${{ github.event_name == 'release' && 'handoff' || 'deploy' }}
   cancel-in-progress: true
 
 jobs:
+  # A release event runs on the release's tag, and the github-pages
+  # environment only deploys from main, so it starts a run on main
+  # instead of deploying itself.
+  handoff:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - run: gh workflow run site.yml --repo "$GITHUB_REPOSITORY" --ref main
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
   build:
+    if: github.event_name != 'release'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
