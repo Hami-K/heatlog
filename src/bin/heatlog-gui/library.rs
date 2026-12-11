@@ -273,7 +273,7 @@ pub fn library(ui: &mut Ui, app: &mut App) -> Option<Nav> {
                     false => p.raised.gamma_multiply(0.7),
                 };
                 ui.painter()
-                    .rect_filled(rect.expand2(egui::vec2(14.0, 0.0)), 8.0, fill);
+                    .rect_filled(rect.expand2(egui::vec2(16.0, 7.0)), 8.0, fill);
             }
             if row.clicked() {
                 open = Some(game.name.clone());
@@ -350,7 +350,7 @@ pub fn library(ui: &mut Ui, app: &mut App) -> Option<Nav> {
     None
 }
 
-const ROW_H: f32 = 58.0;
+const ROW_H: f32 = 48.0;
 
 /// "Hidden games (N)", folded away, each with its own Unhide.
 fn hidden_games(ui: &mut Ui, app: &mut App) {
