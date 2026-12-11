@@ -17,7 +17,7 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 
 /// Where versions before 0.5.2 recorded "always run as administrator".
-const LAYERS_KEY: &str = r"HKCU\Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers";
+use crate::tweaks::LAYERS_KEY;
 
 /// This program's own path.
 pub fn exe() -> Result<PathBuf> {

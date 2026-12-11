@@ -1,12 +1,14 @@
 //! The Library: the games on this PC, found from the launchers' records,
 //! and a page per game with its recordings and patterns.
 
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
 
 use eframe::egui::{self, RichText, Ui};
 use egui_phosphor::regular as icons;
 
 use heatlog::library::{self, saved, Game, Launcher};
+use heatlog::tweaks;
 
 use crate::kit;
 use crate::theme::{font, pal, GAP};
@@ -22,6 +24,29 @@ pub struct Library {
     adding: bool,
     new_name: String,
     new_exe: String,
+    /// The open game's tweaks, read from the registry once when its page
+    /// opens rather than every frame.
+    tweaks: Option<Tweaks>,
+}
+
+struct Tweaks {
+    game: String,
+    /// The game's program on disk; None when it can't be found.
+    exe: Option<PathBuf>,
+    fast_gpu: bool,
+    fso_off: bool,
+}
+
+impl Tweaks {
+    fn read(game: &Game) -> Self {
+        let exe = library::exe_path(game);
+        Self {
+            game: game.name.clone(),
+            fast_gpu: exe.as_deref().is_some_and(tweaks::on_fast_gpu),
+            fso_off: exe.as_deref().is_some_and(tweaks::fso_off),
+            exe,
+        }
+    }
 }
 
 impl Library {
@@ -275,6 +300,7 @@ fn game_page(ui: &mut Ui, app: &mut App, game: &Game) -> Option<Nav> {
     let Some(exe) = &game.exe else {
         return None;
     };
+    tweaks_card(ui, app, game);
     if let Some(line) = app.recordings.pattern(exe) {
         kit::card(ui, |ui| {
             kit::eyebrow(ui, "Patterns");
@@ -320,4 +346,90 @@ fn game_page(ui: &mut Ui, app: &mut App, game: &Game) -> Option<Nav> {
         }
     });
     nav
+}
+
+/// Per-game Windows settings. Windows applies them itself each time the
+/// game starts; heatlog does nothing at launch and never touches the
+/// game's own files or settings.
+fn tweaks_card(ui: &mut Ui, app: &mut App, game: &Game) {
+    let p = pal(ui);
+    if app
+        .library
+        .tweaks
+        .as_ref()
+        .is_none_or(|t| t.game != game.name)
+    {
+        app.library.tweaks = Some(Tweaks::read(game));
+    }
+    let two_gpus = app.info.as_ref().is_some_and(|i| i.gpu2.is_some());
+    let mut error = None;
+    let Some(state) = app.library.tweaks.as_mut() else {
+        return;
+    };
+    kit::card(ui, |ui| {
+        kit::eyebrow(ui, "Tweaks");
+        let Some(exe) = state.exe.clone() else {
+            ui.label(kit::muted(
+                ui,
+                "heatlog can't find this game's program in its folder, so it can't change \
+                 Windows' settings for it.",
+            ));
+            return;
+        };
+        let row = |ui: &mut Ui, on: &mut bool, title: &str, badge: &str, text: &str| {
+            let mut changed = false;
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                changed = kit::toggle(ui, on, true).changed();
+                ui.label(
+                    RichText::new(title)
+                        .font(font::semibold(15.0))
+                        .color(p.text),
+                );
+                kit::pill(ui, p.muted, badge, true);
+            });
+            ui.label(kit::muted(ui, text));
+            changed
+        };
+        // One GPU: Windows has nothing to choose between, so no switch.
+        if two_gpus
+            && row(
+                ui,
+                &mut state.fast_gpu,
+                "Run on the high-performance GPU",
+                "Big if it was on the integrated one",
+                "Windows' graphics preference for this game, the same as Settings > Display > \
+                 Graphics. On a laptop with two GPUs a game can end up on the slower, \
+                 integrated one.",
+            )
+        {
+            if let Err(e) = tweaks::set_fast_gpu(&exe, state.fast_gpu) {
+                state.fast_gpu = !state.fast_gpu;
+                error = Some(format!("{e:#}"));
+            }
+        }
+        if row(
+            ui,
+            &mut state.fso_off,
+            "Fullscreen optimisations off",
+            "Varies by game",
+            "The same switch as the program's Properties > Compatibility tab. Some games run \
+             smoother without it, others don't: record before and after, and compare.",
+        ) {
+            if let Err(e) = tweaks::set_fso_off(&exe, state.fso_off) {
+                state.fso_off = !state.fso_off;
+                error = Some(format!("{e:#}"));
+            }
+        }
+        ui.add_space(6.0);
+        ui.label(kit::muted(
+            ui,
+            "Turning one off puts back exactly what was there before. Windows applies them \
+             when the game starts; restart the game if it is running.",
+        ));
+    });
+    ui.add_space(GAP);
+    if error.is_some() {
+        app.error = error;
+    }
 }

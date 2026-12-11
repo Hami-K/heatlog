@@ -104,19 +104,31 @@ fn real_exe(dir: &Path, offered: Option<&str>) -> Option<String> {
 /// somewhere in the game's folder. Only names and files on disk are
 /// compared; the running game is never opened.
 pub fn owns(game: &Game, running: &str) -> bool {
-    !crate::sensors::presentmon::not_a_game(running) && find_file(&game.dir, running, 4)
+    !crate::sensors::presentmon::not_a_game(running) && find_file(&game.dir, running, 4).is_some()
 }
 
-fn find_file(dir: &Path, name: &str, depth: u32) -> bool {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return false;
-    };
-    entries.flatten().any(|e| {
+/// Where the game's program is on disk: Windows keys per-program settings
+/// by full path. None for a game added by hand, which has no folder.
+pub fn exe_path(game: &Game) -> Option<PathBuf> {
+    find_file(&game.dir, game.exe.as_deref()?, 4)
+}
+
+fn find_file(dir: &Path, name: &str, depth: u32) -> Option<PathBuf> {
+    if dir.as_os_str().is_empty() {
+        return None;
+    }
+    std::fs::read_dir(dir).ok()?.flatten().find_map(|e| {
         let path = e.path();
         match e.file_type() {
-            Ok(t) if t.is_dir() => depth > 0 && find_file(&path, name, depth - 1),
-            Ok(_) => e.file_name().to_string_lossy().eq_ignore_ascii_case(name),
-            Err(_) => false,
+            Ok(t) if t.is_dir() => (depth > 0)
+                .then(|| find_file(&path, name, depth - 1))
+                .flatten(),
+            Ok(_) => e
+                .file_name()
+                .to_string_lossy()
+                .eq_ignore_ascii_case(name)
+                .then_some(path),
+            Err(_) => None,
         }
     })
 }

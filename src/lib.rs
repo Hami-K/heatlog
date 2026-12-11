@@ -9,4 +9,5 @@ pub mod report;
 pub mod sensors;
 pub mod session;
 pub mod shell;
+pub mod tweaks;
 pub mod update;
