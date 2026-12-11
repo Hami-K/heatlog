@@ -4,6 +4,7 @@ pub mod config;
 pub mod driver_safety;
 pub mod elevate;
 pub mod library;
+pub mod optimise;
 pub mod recorder;
 pub mod report;
 pub mod sensors;

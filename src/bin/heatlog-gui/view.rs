@@ -22,6 +22,10 @@ pub enum Action {
     Delete(PathBuf),
     /// Add this program to Your games: the user said yes.
     AddGame(String),
+    /// Open the Optimise page at this card ("What you can do").
+    Optimise(&'static str),
+    /// Compare this recording with an earlier one ("Did it help?").
+    Compare(PathBuf, PathBuf),
 }
 
 /// The timeline's switcher: which kind of reading is charted.
@@ -118,6 +122,9 @@ pub struct Loaded {
     /// Ask whether the fullscreen program was the game: it is not in
     /// Your games yet. Never added without a yes.
     pub offer_game: bool,
+    /// "Did it help?": what changed since the last recording of this game,
+    /// and that recording, when this is the first one after a change.
+    pub did_it_help: Option<(String, PathBuf)>,
 }
 
 pub fn load_session(path: &Path) -> anyhow::Result<Loaded> {
@@ -176,6 +183,7 @@ pub fn load_session(path: &Path) -> anyhow::Result<Loaded> {
         confirm_delete: false,
         pattern: None,
         offer_game: false,
+        did_it_help: None,
     })
 }
 
@@ -273,6 +281,20 @@ pub fn session_view(ui: &mut Ui, loaded: &mut Loaded) -> Action {
             None => {}
         }
     }
+    if let Some((what, before)) = &loaded.did_it_help {
+        kit::card(ui, |ui| {
+            ui.label(RichText::new("Did it help?").font(font::semibold(15.0)));
+            ui.label(kit::muted(
+                ui,
+                format!("{what} after your last recording of this game. Compare the two to see."),
+            ));
+            ui.add_space(6.0);
+            if kit::outline_button(ui, "Compare with the recording before").clicked() {
+                action = Action::Compare(before.clone(), loaded.path.clone());
+            }
+        });
+        ui.add_space(GAP);
+    }
     let now = std::time::Instant::now();
     match &loaded.export_status {
         Some(Ok(status)) => {
@@ -303,7 +325,9 @@ pub fn session_view(ui: &mut Ui, loaded: &mut Loaded) -> Action {
     timeline(ui, loaded);
     ui.add_space(GAP + 8.0);
     slowdown_list(ui, loaded);
-    session_causes(ui, loaded);
+    if let Some(id) = session_causes(ui, loaded) {
+        action = Action::Optimise(id);
+    }
     ui.add_space(GAP);
     technical_ui(ui, &loaded.summary);
     action
@@ -988,11 +1012,13 @@ fn moment_ui(ui: &mut Ui, moment: &slowdowns::Moment) {
         });
 }
 
-/// What the whole session points at, beyond any single slowdown.
-fn session_causes(ui: &mut Ui, loaded: &Loaded) {
+/// What the whole session points at, beyond any single slowdown, with
+/// the Optimise cards that address it. Returns the card clicked.
+fn session_causes(ui: &mut Ui, loaded: &Loaded) -> Option<&'static str> {
     if loaded.causes.is_empty() {
-        return;
+        return None;
     }
+    let mut clicked = None;
     let p = pal(ui);
     ui.add_space(GAP);
     ui.label(
@@ -1005,9 +1031,24 @@ fn session_causes(ui: &mut Ui, loaded: &Loaded) {
         kit::card(ui, |ui| {
             ui.label(RichText::new(&cause.headline).font(font::semibold(15.0)));
             ui.add(egui::Label::new(kit::muted(ui, &cause.detail)).wrap());
+            let fixes: Vec<_> = (cause.fixes().iter())
+                .filter_map(|id| heatlog::optimise::find(id))
+                .collect();
+            if !fixes.is_empty() {
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("What you can do:").color(p.text));
+                    for tweak in fixes {
+                        if kit::link(ui, &format!("{} (Optimise)", tweak.name)).clicked() {
+                            clicked = Some(tweak.id);
+                        }
+                    }
+                });
+            }
         });
         ui.add_space(8.0);
     }
+    clicked
 }
 
 fn technical_ui(ui: &mut Ui, s: &Summary) {

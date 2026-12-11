@@ -103,6 +103,32 @@ begin
   FindClose(Found);
 end;
 
+// Offers to put back the Windows settings heatlog changed. Some (in HKLM)
+// need administrator rights, so a second try asks Windows for them.
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  LogFile, Cli: String;
+  Changes: AnsiString;
+  Code: Integer;
+begin
+  if CurUninstallStep <> usUninstall then
+    exit;
+  LogFile := ExpandConstant('{userappdata}\heatlog\tweaks.json');
+  Cli := ExpandConstant('{app}\heatlog-cli.exe');
+  // An empty log is "[]": nothing to put back.
+  if UninstallSilent or not FileExists(Cli) or not LoadStringFromFile(LogFile, Changes)
+     or (Pos('"key"', Changes) = 0) then
+    exit;
+  if MsgBox('heatlog changed some Windows settings for you. Put them back as they were?',
+            mbConfirmation, MB_YESNO) <> IDYES then
+    exit;
+  if Exec(Cli, 'undo --all', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0) then
+    exit;
+  if MsgBox('Some settings need administrator rights to put back. Try again as administrator?',
+            mbConfirmation, MB_YESNO) = IDYES then
+    ShellExec('runas', Cli, 'undo --all', '', SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   I, Code: Integer;

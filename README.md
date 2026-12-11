@@ -140,6 +140,8 @@ heatlog-cli update            # check GitHub for a newer version
 
 - [Library](docs/library.md) - how heatlog finds your games, and the
   per-game Windows settings it can change
+- [Optimise](docs/optimise.md) - the Windows settings heatlog can change for
+  games, how each is undone, and why antivirus may notice
 - [Graphics cards](docs/graphics-cards.md) - what each GPU type reports, and how
 - [CPU temperature and fans](docs/cpu-temperature.md) - PawnIO, HWiNFO, LibreHardwareMonitor
 - [Is that driver still safe?](docs/driver-safety.md) - the checks before PawnIO is used

@@ -183,6 +183,23 @@ const LIBRARY_STEPS: &[Step] = &[
     },
 ];
 
+/// The Optimise page as this PC's settings stand, and Check my PC:
+/// `--set optimise`. Reads settings only; changes nothing.
+const OPTIMISE_STEPS: &[Step] = &[
+    Step {
+        file: "optimise-dark",
+        dark: true,
+        go: Go::Page(Page::Optimise),
+        settle: 4.0,
+    },
+    Step {
+        file: "optimise-check",
+        dark: false,
+        go: Go::Do(|app| app.optimise.check_mine = true, 0.0),
+        settle: 2.0,
+    },
+];
+
 struct Run {
     out: PathBuf,
     steps: &'static [Step],
@@ -214,6 +231,7 @@ pub fn from_args() {
                 Some("settings") => SETTINGS_STEPS,
                 Some("away") => AWAY_STEPS,
                 Some("library") => LIBRARY_STEPS,
+                Some("optimise") => OPTIMISE_STEPS,
                 _ => STEPS,
             },
             step: 0,

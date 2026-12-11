@@ -15,6 +15,20 @@ pub struct Cause {
     pub detail: String,
 }
 
+impl Cause {
+    /// Optimise cards that address this cause, best first ("What you can
+    /// do"). Most causes have none: no Windows setting cools a GPU.
+    pub fn fixes(&self) -> &'static [&'static str] {
+        match self.headline.as_str() {
+            "Power limit" => &["power"],
+            h if h.starts_with("Windows power mode") => &["power"],
+            // Game Mode holds back Windows Update's work while a game runs.
+            "Windows Update" => &["game-mode"],
+            _ => &[],
+        }
+    }
+}
+
 /// Samples where something was holding performance back. One rule, in
 /// `slowdowns`, so the causes and the slowdown list can never disagree
 /// about which moments were slow.
@@ -486,7 +500,7 @@ mod tests {
 
         let update = found
             .iter()
-            .find(|c| c.headline == "Windows Update")
+            .find(|c| c.headline == "Windows Update" && c.fixes() == ["game-mode"])
             .unwrap_or_else(|| {
                 panic!(
                     "{:?}",
@@ -658,5 +672,23 @@ mod tests {
             headlines.iter().any(|h| h == "Memory nearly full"),
             "{headlines:?}"
         );
+    }
+
+    #[test]
+    fn every_fix_names_an_optimise_card() {
+        for headline in [
+            "Power limit",
+            "Windows power mode: Best power efficiency",
+            "Windows Update",
+        ] {
+            let cause = Cause {
+                headline: headline.into(),
+                detail: String::new(),
+            };
+            assert!(!cause.fixes().is_empty(), "{headline}");
+            for id in cause.fixes() {
+                assert!(crate::optimise::find(id).is_some(), "{id}");
+            }
+        }
     }
 }

@@ -12,6 +12,7 @@ mod hold;
 mod kit;
 mod library;
 mod names;
+mod optimise;
 mod overview;
 mod pages;
 mod recordings;
@@ -174,6 +175,7 @@ pub enum Page {
     Gpu,
     Memory,
     Library,
+    Optimise,
     Recordings,
     Settings,
     /// CPU-temperature setup, reached from the Overview banner.
@@ -322,6 +324,7 @@ pub struct App {
     pub hint: Option<String>,
     pub recordings: recordings::Recordings,
     pub library: library::Library,
+    pub optimise: optimise::Optimise,
     /// "Pick from running": the programs with windows, read when its menu
     /// opens.
     pub running_windows: Option<Vec<(String, Option<egui::TextureHandle>)>>,
@@ -483,6 +486,7 @@ impl App {
                 library.load(&cc.egui_ctx);
                 library
             },
+            optimise: Default::default(),
             view: None,
             picking: None,
             comparison: None,
@@ -1222,6 +1226,17 @@ impl App {
                     self.delete_recording(&path, ui.ctx());
                 }
                 view::Action::AddGame(game) => self.add_game(game),
+                view::Action::Compare(a, b) => match compare::load(&a, &b) {
+                    Ok(c) => {
+                        self.view = None;
+                        self.comparison = Some(Box::new(c));
+                    }
+                    Err(e) => self.error = Some(format!("{e:#}")),
+                },
+                view::Action::Optimise(id) => {
+                    self.optimise.focus = Some(id);
+                    self.go(Nav::Page(Page::Optimise));
+                }
             }
             return;
         }
@@ -1246,6 +1261,10 @@ impl App {
             }
             Page::Settings => pages::settings(ui, self),
             Page::Library => library::library(ui, self),
+            Page::Optimise => {
+                optimise::page(ui, self);
+                None
+            }
         };
         if let Some(nav) = nav {
             self.go(nav);
@@ -1287,6 +1306,21 @@ impl App {
                                 .iter()
                                 .any(|g| g.eq_ignore_ascii_case(game))
                         });
+                    loaded.did_it_help = loaded.summary.game.as_deref().and_then(|game| {
+                        let same_game: Vec<_> = (self.recordings.rows.iter())
+                            .filter(|r| r.path != path)
+                            .filter(|r| {
+                                let g = (r.game.as_deref())
+                                    .or_else(|| r.extra.as_ref()?.game.as_deref());
+                                g.is_some_and(|g| g.eq_ignore_ascii_case(game))
+                            })
+                            .map(|r| (r.started, r.path.clone()))
+                            .collect();
+                        let changes = heatlog::tweaks::changes();
+                        let (before, change) =
+                            optimise::before_change(loaded.summary.started, &same_game, &changes)?;
+                        Some((optimise::sentence(change), before.clone()))
+                    });
                     self.view = Some(Box::new(loaded));
                 }
                 Err(e) => self.error = Some(format!("{e:#}")),
@@ -1588,6 +1622,7 @@ impl App {
                 graph: Some((&self.hist.ram_gb, ram_total.max(1.0))),
             },
             NavItem::plain(Page::Library, icons::GAME_CONTROLLER, "Library"),
+            NavItem::plain(Page::Optimise, icons::LIGHTNING, "Optimise"),
             NavItem {
                 page: Page::Recordings,
                 icon: icons::LIST_BULLETS,

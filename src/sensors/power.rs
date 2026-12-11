@@ -137,6 +137,48 @@ fn effective_overlay() -> Option<GUID> {
     (status == 0).then_some(guid)
 }
 
+/// The power mode Windows is using right now, for the power source it is
+/// on now.
+pub fn overlay() -> Option<GUID> {
+    effective_overlay()
+}
+
+/// "Best performance" in Settings > System > Power.
+pub const BEST_PERFORMANCE: GUID = GUID::from_u128(0xded5_74b5_45a0_4f42_8737_4634_5c09_c238);
+
+/// Sets the power mode for the power source the machine is on now, as
+/// the Settings slider does. False when Windows has no power mode or
+/// refused.
+pub fn set_overlay(guid: GUID) -> bool {
+    static FOUND: std::sync::OnceLock<Option<SetOverlayFn>> = std::sync::OnceLock::new();
+    let set = *FOUND.get_or_init(|| {
+        // SAFETY: as in overlay_fn: the module stays loaded for good.
+        unsafe {
+            let module = LoadLibraryW(windows::core::w!("powrprof.dll")).ok()?;
+            let address = GetProcAddress(module, windows::core::s!("PowerSetActiveOverlayScheme"))?;
+            Some(std::mem::transmute::<
+                unsafe extern "system" fn() -> isize,
+                SetOverlayFn,
+            >(address))
+        }
+    });
+    // SAFETY: the GUID is passed by value, as PowerSetActiveScheme takes it.
+    set.is_some_and(|set| unsafe { set(guid) } == 0)
+}
+
+type SetOverlayFn = unsafe extern "system" fn(GUID) -> u32;
+
+/// Whether the machine is plugged in. A desktop with no battery is.
+pub fn plugged_in() -> bool {
+    read().is_none_or(|p| !p.on_battery)
+}
+
+/// Whether the active power plan is Balanced: Windows offers power modes
+/// only on that plan.
+pub fn on_balanced_plan() -> bool {
+    active_scheme() == Some(SCHEMES[0].0)
+}
+
 fn active_scheme() -> Option<GUID> {
     let mut guid: *mut GUID = std::ptr::null_mut();
     // SAFETY: Windows allocates the GUID and we copy it out before

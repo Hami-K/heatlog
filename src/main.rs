@@ -50,6 +50,12 @@ enum Command {
     List,
     /// Check GitHub for a newer heatlog and install it after confirmation
     Update,
+    /// Put back every Windows setting heatlog changed
+    Undo {
+        /// Required: undo everything (the only kind of undo here)
+        #[arg(long, required = true)]
+        all: bool,
+    },
 }
 
 fn main() -> Result<()> {
@@ -107,6 +113,12 @@ fn main() -> Result<()> {
             Ok(())
         }
         Command::Update => update(),
+        Command::Undo { .. } => {
+            let count = heatlog::tweaks::changes().len();
+            heatlog::tweaks::undo_all()?;
+            println!("Put back {count} setting(s) heatlog had changed.");
+            Ok(())
+        }
         Command::List => {
             let cfg = config::load_or_create()?;
             list_sessions(&cfg)

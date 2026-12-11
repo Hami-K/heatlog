@@ -1,7 +1,7 @@
 //! Windows settings heatlog changes for the user, and how to put each one
-//! back exactly. Every change goes through `reg` with arguments, never a
-//! shell, and its previous value (or its absence) is kept in tweaks.json
-//! until it is undone. Nothing here runs in the background or at a game's
+//! back exactly. Registry changes go through `reg` with arguments, never a
+//! shell; the rest through the Windows call Settings itself uses. The
+//! previous value (or its absence) is kept in tweaks.json until undone. Nothing here runs in the background or at a game's
 //! start: Windows applies the values itself.
 
 use std::path::{Path, PathBuf};
@@ -27,6 +27,63 @@ pub struct Change {
     pub name: String,
     /// None: the value did not exist, so undoing deletes it.
     pub old: Option<String>,
+    /// The registry type; None is REG_SZ, as before 0.6.0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ty: Option<String>,
+    /// When heatlog made the change, for "Did it help?".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<chrono::DateTime<chrono::Local>>,
+}
+
+/// Not registry keys: a Windows setting read and written through its own
+/// call (see `optimise`), logged the same way.
+pub const SPI: &str = "spi";
+pub const POWER: &str = "power";
+
+/// A value as it is now, whichever store it lives in.
+pub(crate) fn current(key: &str, name: &str) -> Option<String> {
+    match key {
+        SPI => crate::optimise::spi_get(name),
+        POWER => crate::optimise::power_get(),
+        _ => read(key, name),
+    }
+}
+
+/// A registry value of any of the types heatlog writes; DWORDs as
+/// decimal, as `reg add /d` takes them.
+pub(crate) fn read(key: &str, name: &str) -> Option<String> {
+    let output = reg(&["query", key, "/v", name])?;
+    let line = output.lines().find(|l| l.trim_start().starts_with(name))?;
+    let rest = line.trim_start()[name.len()..].trim_start();
+    let (ty, value) = rest.split_once(char::is_whitespace)?;
+    let value = value.trim();
+    match ty {
+        "REG_DWORD" => u32::from_str_radix(value.trim_start_matches("0x"), 16)
+            .ok()
+            .map(|v| v.to_string()),
+        _ => (!value.is_empty()).then(|| value.to_string()),
+    }
+}
+
+/// Sets a value (None deletes it). False when Windows refused.
+fn put(key: &str, name: &str, ty: &str, value: Option<&str>) -> bool {
+    match (key, value) {
+        (SPI, Some(v)) => crate::optimise::spi_set(name, v),
+        (POWER, Some(v)) => crate::optimise::power_set(v),
+        (SPI | POWER, None) => true,
+        (_, Some(v)) => {
+            let done = reg(&["add", key, "/v", name, "/t", ty, "/d", v, "/f"]).is_some();
+            if done && name == "EnableTransparency" {
+                crate::optimise::announce_colours();
+            }
+            done
+        }
+        // Deleting a value that is already gone fails, which is fine.
+        (_, None) => {
+            reg(&["delete", key, "/v", name, "/f"]);
+            true
+        }
+    }
 }
 
 fn log_path() -> Result<PathBuf> {
@@ -50,8 +107,8 @@ fn save(changes: &[Change]) -> Result<()> {
     Ok(())
 }
 
-/// Writes a string value, remembering the first value it replaced.
-fn write(key: &str, name: &str, value: &str) -> Result<()> {
+/// Writes a value, remembering the first value it replaced.
+pub(crate) fn write(key: &str, name: &str, ty: &str, value: &str) -> Result<()> {
     let mut log = changes();
     if !log
         .iter()
@@ -60,13 +117,15 @@ fn write(key: &str, name: &str, value: &str) -> Result<()> {
         log.push(Change {
             key: key.into(),
             name: name.into(),
-            old: reg_value(key, name),
+            old: current(key, name),
+            ty: (ty != "REG_SZ").then(|| ty.to_string()),
+            at: Some(chrono::Local::now()),
         });
         // Logged before the write: a crash in between leaves an undo for a
         // change that never happened, which restores what is already there.
         save(&log)?;
     }
-    if reg(&["add", key, "/v", name, "/t", "REG_SZ", "/d", value, "/f"]).is_none() {
+    if !put(key, name, ty, Some(value)) {
         bail!("Windows would not save the setting");
     }
     Ok(())
@@ -75,40 +134,66 @@ fn write(key: &str, name: &str, value: &str) -> Result<()> {
 /// Puts a value back as it was before heatlog first changed it. A value
 /// heatlog never changed is left to `fallback`, which works out the value
 /// without heatlog's part (None deletes it).
-fn restore(key: &str, name: &str, fallback: Option<String>) -> Result<()> {
+pub(crate) fn restore(key: &str, name: &str, fallback: Option<String>) -> Result<()> {
     let mut log = changes();
-    let old = match log
+    let (old, ty) = match log
         .iter()
         .position(|c| c.key == key && c.name.eq_ignore_ascii_case(name))
     {
-        Some(i) => log.remove(i).old,
-        None => fallback,
+        Some(i) => {
+            let c = log.remove(i);
+            (c.old, c.ty)
+        }
+        None => (fallback, None),
     };
-    let done = match &old {
-        Some(v) => reg(&["add", key, "/v", name, "/t", "REG_SZ", "/d", v, "/f"]),
-        // Deleting a value that is already gone fails, which is fine.
-        None => reg(&["delete", key, "/v", name, "/f"]).or(Some(String::new())),
-    };
-    if done.is_none() {
+    if !put(key, name, ty.as_deref().unwrap_or("REG_SZ"), old.as_deref()) {
         bail!("Windows would not restore the setting");
     }
     save(&log)
+}
+
+/// Puts back everything heatlog changed, per-game and global. Carries on
+/// past a setting that will not go back, and says which ones did not.
+pub fn undo_all() -> Result<()> {
+    let failed: Vec<String> = changes()
+        .into_iter()
+        .filter(|c| restore(&c.key, &c.name, None).is_err())
+        .map(|c| c.name)
+        .collect();
+    if !failed.is_empty() {
+        bail!("Could not put back: {}", failed.join(", "));
+    }
+    Ok(())
 }
 
 // ------------------------------------------------- the high-performance GPU
 
 /// "GpuPreference=2;" among a value's other settings, which are kept.
 fn with_gpu_pref(old: Option<&str>, pref: Option<u8>) -> Option<String> {
-    let mut parts: Vec<&str> = old
+    with_part(old, "GpuPreference", pref.map(|p| p.to_string()).as_deref())
+}
+
+/// One "Name=value;" setting in a DirectX preferences string set or
+/// removed, keeping the others.
+pub(crate) fn with_part(old: Option<&str>, part: &str, value: Option<&str>) -> Option<String> {
+    let prefix = format!("{part}=");
+    let mut parts: Vec<String> = old
         .unwrap_or_default()
         .split(';')
-        .filter(|p| !p.is_empty() && !p.starts_with("GpuPreference="))
+        .filter(|p| !p.is_empty() && !p.starts_with(&prefix))
+        .map(str::to_string)
         .collect();
-    let owned = pref.map(|p| format!("GpuPreference={p}"));
-    if let Some(o) = &owned {
-        parts.push(o);
+    if let Some(v) = value {
+        parts.push(format!("{prefix}{v}"));
     }
     (!parts.is_empty()).then(|| parts.iter().map(|p| format!("{p};")).collect())
+}
+
+/// A setting's value in a DirectX preferences string.
+pub(crate) fn part_of<'a>(value: &'a str, part: &str) -> Option<&'a str> {
+    value
+        .split(';')
+        .find_map(|p| p.strip_prefix(part)?.strip_prefix('='))
 }
 
 pub fn on_fast_gpu(exe: &Path) -> bool {
@@ -122,6 +207,7 @@ pub fn set_fast_gpu(exe: &Path, on: bool) -> Result<()> {
         true => write(
             GPU_KEY,
             &name,
+            "REG_SZ",
             &with_gpu_pref(now.as_deref(), Some(2)).unwrap_or_default(),
         ),
         false => restore(GPU_KEY, &name, with_gpu_pref(now.as_deref(), None)),
@@ -156,6 +242,7 @@ pub fn set_fso_off(exe: &Path, on: bool) -> Result<()> {
         true => write(
             LAYERS_KEY,
             &name,
+            "REG_SZ",
             &with_no_fso(now.as_deref(), true).unwrap_or_default(),
         ),
         false => restore(LAYERS_KEY, &name, with_no_fso(now.as_deref(), false)),
@@ -214,6 +301,14 @@ mod tests {
             "SwapEffectUpgradeEnable=1;"
         );
         assert!(with_gpu_pref(Some("GpuPreference=2;"), None).is_none());
+        assert_eq!(
+            part_of(
+                "SwapEffectUpgradeEnable=1;VRROptimizeEnable=0;",
+                "VRROptimizeEnable"
+            ),
+            Some("0")
+        );
+        assert_eq!(part_of("GpuPreference=2;", "Gpu"), None);
     }
 
     #[test]
