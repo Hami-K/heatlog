@@ -112,7 +112,17 @@ pub fn owns(game: &Game, running: &str) -> bool {
 /// reporters and launchers left out.
 pub fn candidates(game: &Game) -> Vec<String> {
     const NOT: &[&str] = &[
-        "unins", "setup", "crash", "redist", "vcredist", "dxsetup", "report", "helper", "install",
+        "unins",
+        "setup",
+        "crash",
+        "redist",
+        "vcredist",
+        "dxsetup",
+        "report",
+        "helper",
+        "install",
+        "anticheat",
+        "elevate",
     ];
     let mut found = Vec::new();
     collect_exes(&game.dir, 3, &mut found);
