@@ -384,13 +384,11 @@ fn card(
         ui.horizontal(|ui| {
             match (&tweak.kind, state) {
                 (Kind::Link(uri), _) => {
-                    if kit::outline_button(ui, format!("{} Open Settings", icons::ARROW_SQUARE_OUT)).clicked() {
+                    if kit::outline_button(ui, format!("{} Open Settings", icons::ARROW_SQUARE_OUT))
+                        .clicked()
+                    {
                         heatlog::shell::open(uri);
                     }
-                }
-                (_, Some(s)) if s.on && !s.by_heatlog => {
-                    ui.label(kit::muted(ui, format!("{} Already set", icons::CHECK)))
-                        .on_hover_text("Windows already has this setting, so there is nothing for heatlog to change or undo.");
                 }
                 (_, Some(s)) => {
                     let mut on = s.on;
@@ -401,7 +399,18 @@ fn card(
                 (_, None) => {}
             }
             ui.add_space(4.0);
-            ui.label(RichText::new(tweak.name).font(font::semibold(15.0)).color(p.text));
+            ui.label(
+                RichText::new(tweak.name)
+                    .font(font::semibold(15.0))
+                    .color(p.text),
+            );
+            if state.is_some_and(|s| s.on && !s.by_heatlog) {
+                ui.label(kit::muted(ui, format!("{} Already set", icons::CHECK)))
+                    .on_hover_text(
+                        "Windows already has this setting. Turning it off changes it, and \
+                         turning it on again puts back what Windows had.",
+                    );
+            }
         });
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {

@@ -435,29 +435,42 @@ impl Tweak {
         }
     }
 
-    /// Turns the card on (makes the change) or off (puts back exactly what
-    /// was there before heatlog changed it).
+    /// Turns the card on or off. If heatlog changed the setting, either
+    /// way puts back exactly what was there; otherwise it writes the
+    /// card's value (on) or the opposite (off, for a setting Windows
+    /// already had on), keeping the old value for later.
     pub fn set(&self, on: bool) -> Result<()> {
         let Some((key, name)) = self.slot() else {
             bail!("This card only opens Settings");
         };
-        if !on {
+        if self.by_heatlog() {
             return tweaks::restore(key, name, None);
         }
+        // The opposite of each card's value: every one is a switch.
+        let pick = |v: &'static str| match (on, v) {
+            (true, v) => v,
+            (false, "0") => "1",
+            (false, "2") => "1", // HAGS: 2 on, 1 off
+            (false, _) => "0",
+        };
         match &self.kind {
-            Kind::Reg { ty, on, .. } => tweaks::write(key, name, ty, on),
+            Kind::Reg { ty, on, .. } => tweaks::write(key, name, ty, pick(on)),
             Kind::Part { part, on, .. } => {
-                let new = tweaks::with_part(tweaks::read(key, name).as_deref(), part, Some(on))
-                    .unwrap_or_default();
+                let new =
+                    tweaks::with_part(tweaks::read(key, name).as_deref(), part, Some(pick(on)))
+                        .unwrap_or_default();
                 tweaks::write(key, name, "REG_SZ", &new)
             }
-            Kind::Spi { on, .. } => tweaks::write(key, name, "", on),
-            Kind::Power => tweaks::write(
-                key,
-                name,
-                "",
-                &format!("{:032x}", power::BEST_PERFORMANCE.to_u128()),
-            ),
+            Kind::Spi { on, .. } => tweaks::write(key, name, "", pick(on)),
+            Kind::Power => {
+                // Off: the Balanced mode, whose overlay is the zero GUID.
+                let mode = if on {
+                    power::BEST_PERFORMANCE.to_u128()
+                } else {
+                    0
+                };
+                tweaks::write(key, name, "", &format!("{mode:032x}"))
+            }
             Kind::Link(_) => unreachable!(),
         }
     }
@@ -756,13 +769,16 @@ mod tests {
             let (key, name) = t.slot().unwrap();
             let before = tweaks::current(key, name);
             let was_on = t.is_on();
-            let on = t.set(true).map(|_| t.is_on());
-            let off = t.set(false).map(|_| t.is_on());
+            // Flip it away from how it is (off, for one Windows already
+            // had on), then back, which must restore the exact value.
+            let away = t.set(!was_on).map(|_| t.is_on());
+            let back = t.set(was_on).map(|_| t.is_on());
             let after = tweaks::current(key, name);
-            let ok =
-                matches!(on, Ok(true)) && matches!(off, Ok(o) if o == was_on) && after == before;
+            let ok = matches!(away, Ok(o) if o != was_on)
+                && matches!(back, Ok(o) if o == was_on)
+                && after == before;
             println!(
-                "{:24} {} was_on={was_on} on={on:?} off={off:?} {before:?} -> {after:?}",
+                "{:24} {} was_on={was_on} away={away:?} back={back:?} {before:?} -> {after:?}",
                 t.id,
                 if ok { "ok  " } else { "FAIL" }
             );
