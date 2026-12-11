@@ -210,7 +210,7 @@ pub const ALL: [Tweak; 13] = [
             name: "HwSchMode",
             ty: "REG_DWORD",
             on: "2",
-            // Absent means the driver decides, which heatlog cannot see.
+            // Absent means the driver decides; `is_on` asks it.
             missing: "",
         },
     },
@@ -351,7 +351,15 @@ impl Tweak {
                 on,
                 missing,
                 ..
-            } => tweaks::read(key, name).as_deref().unwrap_or(missing) == *on,
+            } => {
+                let now = tweaks::read(key, name).or_else(|| match *name {
+                    // Not set: the driver's own choice, which it reports.
+                    "HwSchMode" => crate::sensors::wddm::hardware_scheduling()
+                        .map(|on| if on { "2" } else { "1" }.to_string()),
+                    _ => None,
+                });
+                now.as_deref().unwrap_or(missing) == *on
+            }
             Kind::Part {
                 key,
                 name,
@@ -726,6 +734,45 @@ fn newest_restore_point() -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Changes this PC's real settings and puts them back: run by hand,
+    /// with APPDATA pointing at a scratch folder, as administrator to
+    /// include the admin cards.
+    #[test]
+    #[ignore]
+    fn every_card_turns_on_and_puts_back_what_was_there() {
+        let elevated = crate::elevate::is_elevated();
+        let mut failed = Vec::new();
+        println!(
+            "HAGS from the driver: {:?}, card on: {}",
+            crate::sensors::wddm::hardware_scheduling(),
+            find("hags").unwrap().is_on()
+        );
+        for t in &ALL {
+            if let Some(why) = t.blocked(elevated) {
+                println!("{:24} skipped: {why}", t.id);
+                continue;
+            }
+            let (key, name) = t.slot().unwrap();
+            let before = tweaks::current(key, name);
+            let was_on = t.is_on();
+            let on = t.set(true).map(|_| t.is_on());
+            let off = t.set(false).map(|_| t.is_on());
+            let after = tweaks::current(key, name);
+            let ok =
+                matches!(on, Ok(true)) && matches!(off, Ok(o) if o == was_on) && after == before;
+            println!(
+                "{:24} {} was_on={was_on} on={on:?} off={off:?} {before:?} -> {after:?}",
+                t.id,
+                if ok { "ok  " } else { "FAIL" }
+            );
+            if !ok {
+                failed.push(t.id);
+            }
+        }
+        assert!(tweaks::changes().is_empty(), "the log still has changes");
+        assert!(failed.is_empty(), "{failed:?}");
+    }
 
     #[test]
     fn every_card_is_one_change_with_its_words_filled_in() {

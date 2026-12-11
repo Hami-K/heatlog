@@ -1123,6 +1123,9 @@ impl eframe::App for App {
                     // Stays put while the page scrolls under it.
                     overview::live_header(ui, self);
                 }
+                let settings_open =
+                    self.view.is_none() && self.comparison.is_none() && self.page == Page::Settings;
+                let panel = ui.max_rect();
                 // One scroll for whatever page is showing: without it a
                 // page taller than the window hides its own buttons.
                 // Each page keeps its own scroll position; one shared
@@ -1143,8 +1146,12 @@ impl eframe::App for App {
                     // Room for the scrollbar, so it never sits on a card.
                     ui.set_max_width(ui.available_width() - 12.0);
                     self.page_body(ui);
-                    ui.add_space(28.0);
+                    // Room to scroll the last card clear of the save bar.
+                    ui.add_space(if settings_open { 110.0 } else { 28.0 });
                 });
+                if settings_open {
+                    pages::settings_bar(ui, panel, self);
+                }
             });
         focus_ring(ctx);
     }

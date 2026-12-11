@@ -318,16 +318,32 @@ pub fn segmented_marked<T: Copy + PartialEq>(
 ) -> Option<T> {
     let p = pal(ui);
     let height = 34.0;
+    const SEG_GAP: f32 = 3.0;
+    // Each segment as wide as its label needs, the rest shared out, so a
+    // long label never runs into its neighbour.
+    let needed: Vec<f32> = options
+        .iter()
+        .map(|(_, label)| {
+            let galley = ui
+                .painter()
+                .layout_no_wrap(label.to_string(), font::medium(13.0), p.text);
+            galley.size().x + 28.0
+        })
+        .collect();
+    let gaps = SEG_GAP * (options.len() + 1) as f32;
+    let width = width.max(needed.iter().sum::<f32>() + gaps);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), Sense::hover());
     ui.painter()
         .rect_filled(rect, CONTROL_ROUNDING + 2.0, p.raised);
-    let seg_w = (rect.width() - 6.0) / options.len() as f32;
+    let extra = (width - gaps - needed.iter().sum::<f32>()) / options.len() as f32;
+    let mut x = rect.left() + SEG_GAP;
     let mut picked = None;
     for (i, (value, label)) in options.iter().enumerate() {
         let seg = Rect::from_min_size(
-            egui::pos2(rect.left() + 3.0 + i as f32 * seg_w, rect.top() + 3.0),
-            egui::vec2(seg_w, height - 6.0),
+            egui::pos2(x, rect.top() + 3.0),
+            egui::vec2(needed[i] + extra, height - 6.0),
         );
+        x += needed[i] + extra + SEG_GAP;
         let response = ui.interact(seg, ui.id().with(("seg", label)), Sense::click());
         let selected = *value == current;
         if selected {
@@ -746,7 +762,7 @@ const MONOGRAM_HUES: [Color32; 8] = [
     theme::hex(0x9E5E8E),
 ];
 
-fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
+pub fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
     let l = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
     Color32::from_rgb(l(a.r(), b.r()), l(a.g(), b.g()), l(a.b(), b.b()))
 }

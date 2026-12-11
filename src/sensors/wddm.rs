@@ -18,7 +18,7 @@ use windows::Wdk::Graphics::Direct3D::{
     D3DKMT_ADAPTERINFO, D3DKMT_ADAPTERREGISTRYINFO, D3DKMT_ADAPTERTYPE, D3DKMT_ADAPTER_PERFDATA,
     D3DKMT_CLOSEADAPTER, D3DKMT_ENUMADAPTERS2, D3DKMT_OPENADAPTERFROMLUID, D3DKMT_QUERYADAPTERINFO,
     KMTQAITYPE_ADAPTERPERFDATA, KMTQAITYPE_ADAPTERREGISTRYINFO, KMTQAITYPE_ADAPTERTYPE,
-    KMTQUERYADAPTERINFOTYPE,
+    KMTQAITYPE_WDDM_2_7_CAPS, KMTQUERYADAPTERINFOTYPE,
 };
 use wmi::{COMLibrary, WMIConnection};
 
@@ -101,6 +101,36 @@ pub fn adapters() -> Result<Vec<Adapter>> {
     found.dedup_by_key(|adapter| adapter.luid);
     ensure!(!found.is_empty(), "Windows reported no graphics adapter");
     Ok(found)
+}
+
+/// Whether hardware-accelerated GPU scheduling is on now, as the
+/// drivers report it: on if any adapter runs with it. None when no
+/// adapter supports it. What Settings shows when HwSchMode isn't set.
+pub fn hardware_scheduling() -> Option<bool> {
+    const SUPPORTED: u32 = 1 << 0;
+    const ENABLED: u32 = 1 << 1;
+    let mut found = None;
+    // Unavoidable unsafe, as in `adapters`; every handle is closed.
+    unsafe {
+        let mut q = D3DKMT_ENUMADAPTERS2::default();
+        D3DKMTEnumAdapters2(&mut q).ok().ok()?;
+        let mut list = vec![D3DKMT_ADAPTERINFO::default(); q.NumAdapters as usize];
+        q.pAdapters = list.as_mut_ptr();
+        let listed = D3DKMTEnumAdapters2(&mut q).is_ok();
+        for info in &list {
+            // D3DKMT_WDDM_2_7_CAPS is a 32-bit bitfield.
+            if let (true, Ok(caps)) = (
+                listed,
+                query::<u32>(info.hAdapter, KMTQAITYPE_WDDM_2_7_CAPS),
+            ) {
+                if caps & SUPPORTED != 0 {
+                    found = Some(found.unwrap_or(false) || caps & ENABLED != 0);
+                }
+            }
+            close(info.hAdapter);
+        }
+    }
+    found
 }
 
 /// The vendor, from the name the driver registered. Only used to decide

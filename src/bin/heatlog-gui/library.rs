@@ -550,7 +550,11 @@ fn your_game_card(ui: &mut Ui, app: &App, game: &Game, rect: egui::Rect, act: &m
     ui.horizontal(|ui| {
         icon(ui, app.library.icons.get(&game.name), &game.name, 56.0);
         ui.add_space(8.0);
+        // Room kept for the caret, so a long program name is cut short
+        // rather than pushing the card wider than its cell.
+        let width = ui.available_width() - 28.0;
         ui.vertical(|ui| {
+            ui.set_max_width(width);
             ui.add_space(4.0);
             kit::clipped(
                 ui,
@@ -561,7 +565,10 @@ fn your_game_card(ui: &mut Ui, app: &App, game: &Game, rect: egui::Rect, act: &m
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 ui.label(kit::muted(ui, format!("{} ·", game.launcher.name())));
-                ui.label(RichText::new(&exe).font(font::mono(13.0)).color(p.muted));
+                kit::clipped(
+                    ui,
+                    RichText::new(&exe).font(font::mono(13.0)).color(p.muted),
+                );
             });
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -612,6 +619,8 @@ fn your_game_card(ui: &mut Ui, app: &App, game: &Game, rect: egui::Rect, act: &m
     });
     kit::row_rule(ui);
     ui.horizontal(|ui| {
+        // As tall as the buttons, so the switch and they share a centre.
+        ui.set_min_height(36.0);
         let mut on = true;
         if kit::toggle(ui, &mut on, true)
             .on_hover_text("Auto-record it, and name its recordings after it")
@@ -622,6 +631,12 @@ fn your_game_card(ui: &mut Ui, app: &App, game: &Game, rect: egui::Rect, act: &m
         ui.label(RichText::new("Auto-record").color(p.text));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             hide_button(ui, game, act);
+            if kit::outline_button(ui, format!("{}  Remove", icons::MINUS_CIRCLE))
+                .on_hover_text("Take it out of Your games. It stays in the Library.")
+                .clicked()
+            {
+                *act = Act::Toggle(exe.clone(), false);
+            }
         });
     });
 }
@@ -707,6 +722,7 @@ fn hidden_games(ui: &mut Ui, app: &mut App, hidden: &[Game], open: bool, act: &m
         for game in hidden {
             kit::row_rule(ui);
             ui.horizontal(|ui| {
+                ui.set_min_height(40.0);
                 icon(ui, app.library.icons.get(&game.name), &game.name, 32.0);
                 ui.add_space(4.0);
                 ui.label(RichText::new(&game.name).color(p.text));

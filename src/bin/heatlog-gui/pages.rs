@@ -836,6 +836,26 @@ pub fn start_lhm(path: &std::path::Path) -> Result<(), String> {
 /// The bar at the top of Settings: unsaved changes with Discard and Save,
 /// "Saved" for a moment after saving, otherwise a quiet "all saved". Its
 /// space is always kept, so nothing below it moves when it changes.
+/// The save bar, floating at the bottom of the Settings page while
+/// something is unsaved, and for a moment after saving.
+pub fn settings_bar(ui: &mut egui::Ui, panel: egui::Rect, app: &mut App) {
+    let now = std::time::Instant::now();
+    let flashing = app
+        .settings_flash
+        .as_ref()
+        .is_some_and(|f| f.get(now).is_some());
+    if !app.settings_changed() && !flashing {
+        return;
+    }
+    egui::Area::new(egui::Id::new("settings-bar"))
+        .pivot(egui::Align2::LEFT_BOTTOM)
+        .fixed_pos(panel.left_bottom() + egui::vec2(0.0, -20.0))
+        .show(ui.ctx(), |ui| {
+            ui.set_width(panel.width() - 12.0);
+            settings_banner(ui, app);
+        });
+}
+
 fn settings_banner(ui: &mut egui::Ui, app: &mut App) {
     let p = pal(ui);
     let now = std::time::Instant::now();
@@ -851,7 +871,11 @@ fn settings_banner(ui: &mut egui::Ui, app: &mut App) {
         .collect();
     let unsaved = count > 0;
     let (fill, stroke) = match unsaved {
-        true => (p.record.gamma_multiply(0.08), p.record.gamma_multiply(0.45)),
+        // Solid, as it floats over the page.
+        true => (
+            kit::lerp_color(p.card, p.record, 0.08),
+            p.record.gamma_multiply(0.45),
+        ),
         false => (p.card, p.border),
     };
     egui::Frame::none()
@@ -859,6 +883,7 @@ fn settings_banner(ui: &mut egui::Ui, app: &mut App) {
         .stroke(egui::Stroke::new(1.0_f32, stroke))
         .rounding(theme::CARD_ROUNDING)
         .inner_margin(egui::Margin::symmetric(20.0, 12.0))
+        .shadow(ui.style().visuals.popup_shadow)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
@@ -958,8 +983,7 @@ pub fn settings(ui: &mut egui::Ui, app: &mut App) -> Option<Nav> {
     let base = app.settings_base.clone();
     let mut nav = None;
     kit::page_header(ui, "Settings", "", 0.0, |_| {});
-    settings_banner(ui, app);
-    ui.add_space(GAP + 8.0);
+    ui.add_space(8.0);
 
     let marked = SettingsTab::ALL.map(|(t, _, _)| t.changed(&app.settings, &base));
     let width = ui.available_width();

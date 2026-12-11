@@ -156,9 +156,10 @@ pub fn page(ui: &mut Ui, app: &mut App) {
         opt.start(ui.ctx(), Job::Read);
     }
     let p = pal(ui);
-    let subtitle = match &opt.reading {
-        None => "Reading Windows' settings...",
-        Some(_) => "Windows settings that can help games. All off until you turn one on.",
+    let subtitle = match (&opt.reading, opt.check_mine) {
+        (None, _) => "Reading Windows' settings...",
+        (Some(_), false) => "Windows settings that can help games. All off until you turn one on.",
+        (Some(_), true) => "The Recommended settings this PC doesn't have yet.",
     };
     let mut view = opt.check_mine;
     kit::page_header(ui, "Optimise", subtitle, 300.0, |ui| {
@@ -240,35 +241,45 @@ pub fn page(ui: &mut Ui, app: &mut App) {
     });
     ui.add_space(GAP);
 
-    let mut shown = 0;
-    for (tweak, state) in ALL.iter().zip(&reading.states) {
-        if opt.check_mine && (state.on || state.blocked.is_some_and(|b| !b.starts_with("Needs"))) {
-            continue;
-        }
-        shown += 1;
-        if let Some(on) = card(ui, tweak, Some(state), busy, &mut opt.focus) {
-            job = Some(Job::Set(vec![(tweak, on)], opt.restore_point && on));
-        }
-        if state.blocked.is_some_and(|b| b.starts_with("Needs")) {
-            ui.add_space(-GAP + 4.0);
-            if kit::outline_button(ui, "Restart heatlog as administrator").clicked() {
-                restart = true;
-            }
-            ui.add_space(GAP);
-        }
-    }
-    if opt.check_mine && shown == 0 {
+    // "Check my PC": only the Recommended cards this PC doesn't have yet,
+    // including ones it can't take now, which say why.
+    let cards: Vec<(&'static Tweak, Option<&State>)> = ALL
+        .iter()
+        .zip(&reading.states)
+        .filter(|(t, s)| !opt.check_mine || (t.badge == Badge::Recommended && !s.on))
+        .map(|(t, s)| (t, Some(s)))
+        .chain((!opt.check_mine).then_some((&DO_NOT_DISTURB, None)))
+        .collect();
+    if opt.check_mine && cards.is_empty() {
         kit::card(ui, |ui| {
             ui.label(kit::muted(
                 ui,
-                "Nothing to change: every card already has its setting.",
+                "This PC already has every Recommended setting.",
             ));
         });
         ui.add_space(GAP);
     }
-    if !opt.check_mine {
-        card(ui, &DO_NOT_DISTURB, None, busy, &mut opt.focus);
-    }
+    // Two columns when there's room, each card under the last in its own.
+    let columns = if ui.available_width() >= 900.0 { 2 } else { 1 };
+    let focus = &mut opt.focus;
+    let restore_point = opt.restore_point;
+    ui.columns(columns, |cols| {
+        for (i, (tweak, state)) in cards.iter().enumerate() {
+            // Columns justify by default, which spreads out wrapped words.
+            cols[i % columns].with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                if let Some(on) = card(ui, tweak, *state, busy, focus) {
+                    job = Some(Job::Set(vec![(*tweak, on)], restore_point && on));
+                }
+                if state.is_some_and(|s| s.blocked.is_some_and(|b| b.starts_with("Needs"))) {
+                    ui.add_space(-GAP + 4.0);
+                    if kit::outline_button(ui, "Restart heatlog as administrator").clicked() {
+                        restart = true;
+                    }
+                    ui.add_space(GAP);
+                }
+            });
+        }
+    });
 
     // What heatlog changed, per game too, and the way back.
     kit::card(ui, |ui| {
