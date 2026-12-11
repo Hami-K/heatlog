@@ -130,6 +130,38 @@ const AWAY_STEPS: &[Step] = &[Step {
     settle: 4.0,
 }];
 
+/// The Library, a game's page and the Your games pickers: `--set library`,
+/// over the games this PC really has.
+const LIBRARY_STEPS: &[Step] = &[
+    Step {
+        file: "library-dark",
+        dark: true,
+        go: Go::Page(Page::Library),
+        settle: 6.0,
+    },
+    Step {
+        file: "library-light",
+        dark: false,
+        go: Go::Page(Page::Library),
+        settle: 2.0,
+    },
+    Step {
+        file: "library-game",
+        dark: true,
+        go: Go::Do(
+            |app| app.library.open = Some("Tom Clancy's Rainbow Six Siege".into()),
+            0.0,
+        ),
+        settle: 2.0,
+    },
+    Step {
+        file: "library-settings",
+        dark: true,
+        go: Go::Do(|app| app.go(Nav::Page(Page::Settings)), 380.0),
+        settle: 2.0,
+    },
+];
+
 struct Run {
     out: PathBuf,
     steps: &'static [Step],
@@ -160,6 +192,7 @@ pub fn from_args() {
                 Some("site") => SITE_STEPS,
                 Some("settings") => SETTINGS_STEPS,
                 Some("away") => AWAY_STEPS,
+                Some("library") => LIBRARY_STEPS,
                 _ => STEPS,
             },
             step: 0,
@@ -167,6 +200,11 @@ pub fn from_args() {
             asked: false,
         });
     }
+}
+
+/// Whether this run is taking screenshots.
+pub fn active() -> bool {
+    RUN.lock().unwrap().is_some()
 }
 
 /// Where the page's scroll should sit for the current step, if anywhere.

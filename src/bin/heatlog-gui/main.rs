@@ -62,6 +62,10 @@ fn main() -> Result<(), eframe::Error> {
         true => single::claim_after_handover(),
         false => single::claim(),
     };
+    // Screenshots run against a scratch settings folder, beside a heatlog
+    // that may be open for real.
+    #[cfg(feature = "shots")]
+    let claimed = claimed || shots::active();
     if !claimed {
         // Already running, perhaps hidden in the tray: show that one.
         // From sign-in, it is already where it should be.

@@ -22,7 +22,7 @@ its files.
 
 Anything else, such as the Rockstar Games Launcher, can be added by hand
 with **Add a game**: a name and the program's file name, which Task Manager
-shows (Details tab, Name column) while the game runs. **Not a game** hides
+shows (Details tab, Name column) while the game runs. **Hide** removes
 an entry that isn't one.
 
 ## Which program is the game

@@ -264,11 +264,15 @@ pub fn library(ui: &mut Ui, app: &mut App) -> Option<Nav> {
                     {
                         open = Some(game.name.clone());
                     }
-                    let hide_text = match game.launcher {
-                        Launcher::Added => "Remove",
-                        _ => "Not a game",
+                    let (hide_text, why) = match game.launcher {
+                        Launcher::Added => ("Remove", "Take this game out of the Library"),
+                        _ => ("Hide", "Not a game? Hide it from the Library"),
                     };
-                    if kit::link(ui, hide_text).clicked() {
+                    if ui
+                        .add(egui::Button::new(kit::muted(ui, hide_text)).frame(false))
+                        .on_hover_text(why)
+                        .clicked()
+                    {
                         hide = Some(game.clone());
                     }
                     if let Some(exe) = &game.exe {
