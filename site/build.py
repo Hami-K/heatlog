@@ -30,7 +30,7 @@ BASE = "/heatlog/"
 
 DOC_GROUPS = [
     ("Sensors", ["graphics-cards", "cpu-temperature", "driver-safety"]),
-    ("Using heatlog", ["library", "causes-and-privacy", "configuration", "updates"]),
+    ("Using heatlog", ["library", "optimise", "causes-and-privacy", "configuration", "updates"]),
     ("Under the hood", ["security", "overhead", "how-it-works"]),
 ]
 # Kept out of git (.git/info/exclude), so never published.
@@ -39,6 +39,7 @@ PRIVATE_DOCS = {"overlay-plan"}
 # change without waiting for a release.
 DOC_SUMMARIES = {
     "library": "How heatlog finds your games, and the per-game Windows settings it can change.",
+    "optimise": "The Windows settings heatlog can change for games, and how each one goes back.",
     "graphics-cards": "What heatlog reads from NVIDIA, AMD and Intel graphics.",
     "cpu-temperature": "Why Windows hides CPU temperature, and the three ways heatlog can read it.",
     "driver-safety": "How heatlog checks the PawnIO driver before it trusts it.",
