@@ -123,7 +123,8 @@ pub struct FpsStats {
     /// 1000 / the 99th-percentile frame time: how smooth the worst 1% of
     /// frames felt.
     pub low1_fps: f64,
-    /// Frames that took at least 2.5 times the usual frame time.
+    /// Frames that took at least 2.5 times, and 8 ms more than, the usual
+    /// frame time of the half minute around them: see `stutters_each_second`.
     pub stutters: u64,
     pub frames: u64,
 }
@@ -135,9 +136,10 @@ fn bucket(ms: f32) -> u16 {
 /// Merges per-second histograms into the session's figures. None when no
 /// frames were seen at all.
 pub fn stats<'a>(hists: impl IntoIterator<Item = &'a [(u16, u32)]>) -> Option<FpsStats> {
+    let hists: Vec<&[(u16, u32)]> = hists.into_iter().collect();
     let mut merged: BTreeMap<u16, u64> = BTreeMap::new();
-    for hist in hists {
-        for &(b, n) in hist {
+    for hist in &hists {
+        for &(b, n) in *hist {
             *merged.entry(b).or_default() += u64::from(n);
         }
     }
@@ -162,19 +164,74 @@ pub fn stats<'a>(hists: impl IntoIterator<Item = &'a [(u16, u32)]>) -> Option<Fp
         }
         0.0
     };
-    let median = percentile(0.5);
     let p99 = percentile(0.99).max(0.5);
-    let stutters = merged
-        .iter()
-        .filter(|(b, _)| f64::from(**b) / 2.0 >= 2.5 * median)
-        .map(|(_, n)| n)
-        .sum();
+    let stutters = stutters_each_second(&hists).iter().sum();
     Some(FpsStats {
         avg_fps: frames as f64 / total_ms * 1000.0,
         low1_fps: 1000.0 / p99,
         stutters,
         frames,
     })
+}
+
+/// Seconds either side whose frames set "the usual" frame time.
+const AROUND_SECS: usize = 15;
+
+/// Stutters in each second: frames at least 2.5 times as long as the
+/// median frame time of the ~30 seconds around them, and at least 8 ms
+/// longer. The median is by time on screen, not frame count, so a stretch
+/// at 140 fps does not outvote a stretch at 30 fps beside it. The local
+/// median follows a game that changes scene or frame cap; the 8 ms keeps
+/// tiny frame times (2 ms becoming 5 ms) from counting.
+pub fn stutters_each_second(hists: &[&[(u16, u32)]]) -> Vec<u64> {
+    // Half-milliseconds on screen per bucket, over the window.
+    let mut window: BTreeMap<u16, u64> = BTreeMap::new();
+    let mut in_window = 0u64;
+    let mut change = |window: &mut BTreeMap<u16, u64>, hist: &[(u16, u32)], add: bool| {
+        for &(b, n) in hist {
+            let time = u64::from(b) * u64::from(n);
+            let slot = window.entry(b).or_default();
+            if add {
+                *slot += time;
+                in_window += time;
+            } else {
+                *slot -= time;
+                in_window -= time;
+            }
+        }
+        in_window
+    };
+    let mut total = 0;
+    let mut added = 0;
+    let mut out = Vec::with_capacity(hists.len());
+    for i in 0..hists.len() {
+        while added < hists.len() && added <= i + AROUND_SECS {
+            total = change(&mut window, hists[added], true);
+            added += 1;
+        }
+        if let Some(gone) = i.checked_sub(AROUND_SECS + 1) {
+            total = change(&mut window, hists[gone], false);
+        }
+        let mut seen = 0;
+        let median_ms = window
+            .iter()
+            .find(|(_, time)| {
+                seen += **time;
+                seen * 2 > total
+            })
+            .map_or(0.0, |(b, _)| f64::from(*b) / 2.0);
+        out.push(
+            hists[i]
+                .iter()
+                .filter(|(b, _)| {
+                    let ms = f64::from(*b) / 2.0;
+                    ms >= 2.5 * median_ms && ms >= median_ms + 8.0
+                })
+                .map(|(_, n)| u64::from(*n))
+                .sum(),
+        );
+    }
+    out
 }
 
 /// Where the downloaded PresentMon lives.
@@ -589,5 +646,35 @@ mod tests {
         let avg = 1000.0 / ((990.0 * 7.0 + 10.0 * 40.0) / 1000.0);
         assert!((s.avg_fps - avg).abs() < 1e-9);
         assert!(stats([&[][..]]).is_none());
+    }
+
+    #[test]
+    fn a_stutter_is_slow_against_the_half_minute_around_it() {
+        // A minute capped at 30 fps (33 ms), then a minute at 7 ms.
+        let capped = [(66u16, 30u32)];
+        let fast = [(14u16, 140u32)];
+        let mut secs: Vec<Vec<(u16, u32)>> = (0..60).map(|_| capped.to_vec()).collect();
+        secs.extend((0..60).map(|_| fast.to_vec()));
+        // 45 ms among 33 ms frames is not a stutter; 40 ms among 7 ms is.
+        secs[30].push((90, 1));
+        secs[100].push((80, 1));
+        let hists: Vec<&[(u16, u32)]> = secs.iter().map(Vec::as_slice).collect();
+        let each = stutters_each_second(&hists);
+        assert_eq!(each[30], 0);
+        assert_eq!(each[100], 1);
+        assert_eq!(each.iter().sum::<u64>(), 1);
+        assert_eq!(stats(hists.iter().copied()).unwrap().stutters, 1);
+    }
+
+    #[test]
+    fn a_stutter_is_also_at_least_8_ms_longer() {
+        // At 2 ms a frame, 5.5 ms is 2.75 times as long but only 3.5 ms
+        // more: nobody feels that. 10.5 ms is 8.5 ms more and counts.
+        let mut secs: Vec<Vec<(u16, u32)>> = (0..40).map(|_| vec![(4u16, 500u32)]).collect();
+        secs[10].push((11, 3));
+        secs[20].push((21, 2));
+        let hists: Vec<&[(u16, u32)]> = secs.iter().map(Vec::as_slice).collect();
+        let each = stutters_each_second(&hists);
+        assert_eq!((each[10], each[20]), (0, 2));
     }
 }

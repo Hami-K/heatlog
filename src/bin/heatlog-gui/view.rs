@@ -32,6 +32,7 @@ pub enum Action {
 #[derive(Clone, Copy, PartialEq)]
 pub enum Tab {
     Fps,
+    FrameTime,
     Temperature,
     Speed,
     Power,
@@ -40,8 +41,9 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [(Tab, &'static str); 6] = [
+    pub const ALL: [(Tab, &'static str); 7] = [
         (Tab::Fps, "FPS"),
+        (Tab::FrameTime, "Frame time"),
         (Tab::Temperature, "Temperature"),
         (Tab::Speed, "Speed"),
         (Tab::Power, "Power"),
@@ -53,6 +55,8 @@ impl Tab {
         let title = title.to_lowercase();
         if title == "fps" {
             Tab::Fps
+        } else if title == "frame time" {
+            Tab::FrameTime
         } else if title.contains("fan") {
             Tab::Fans
         } else if title.contains("temperature") {
@@ -90,6 +94,7 @@ fn phrase_for(title: &str) -> fn(f64) -> String {
         "CPU speed" => |v| format!("CPU at {v:.2} GHz"),
         "CPU temperature" => |v| format!("CPU {v:.0} °C"),
         "Fan speed" => |v| format!("Fans at {v:.0} rpm"),
+        "Frame time" => |v| format!("Slowest frame {v:.1} ms"),
         _ => |v| format!("{v:.1}"),
     }
 }
@@ -469,8 +474,12 @@ fn summary_cards(ui: &mut Ui, loaded: &Loaded) {
             "Stutters",
             fps.stutters.to_string(),
             "",
-            "over 2.5× the usual".to_string(),
+            "frames far slower than usual".to_string(),
         ));
+    } else {
+        for label in ["Average FPS", "Stutters"] {
+            cards.push((label, "–".to_string(), "", "not recorded".to_string()));
+        }
     }
     if let Some(t) = s.gpu.as_ref().and_then(|g| g.temp_c.as_ref()) {
         let (v, at) = peak(t);
@@ -521,8 +530,17 @@ fn summary_cards(ui: &mut Ui, loaded: &Loaded) {
             kit::value(ui, value, unit, 28.0);
             kit::clipped(ui, kit::muted(ui, detail));
         });
+        if *label == "Stutters" {
+            ui.interact(rect, ui.id().with("stutter rule"), egui::Sense::hover())
+                .on_hover_text(STUTTER_RULE);
+        }
     });
 }
+
+/// The stutter rule in plain words, from `presentmon::stutters_each_second`.
+pub const STUTTER_RULE: &str = "A stutter is one frame that stayed on screen much longer than the \
+    frames around it: at least 2.5 times as long as usual for the half minute around it, and at \
+    least 8 ms longer. That is a jolt you can feel, not a lower frame rate.";
 
 // ------------------------------------------------------------ timeline
 

@@ -2,6 +2,17 @@
 
 ## 0.6.1-beta.1 (unreleased)
 
+### Added
+- A Frame time chart on the session page and in Compare: the slowest frame
+  in each second, so stutters show as spikes. Hover the Stutters card for the
+  rule in plain words. Recordings without frame times say "not recorded".
+
+### Changed
+- A stutter is now a frame at least 2.5 times as long as the usual frame time
+  of the ~30 seconds around it, and at least 8 ms longer. It used to be
+  compared with the whole session. Stutter counts on older recordings may
+  change because the rule changed.
+
 ### Fixed
 - A temperature source that is still starting is no longer reported as
   missing. Right after Windows starts, PawnIO's driver, LibreHardwareMonitor's

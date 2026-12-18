@@ -98,6 +98,19 @@ pub fn build(session: &Session, summary: &Summary) -> Vec<ChartData> {
             y: YAxis::FromZero,
         },
         ChartData {
+            title: "Frame time",
+            unit: "ms",
+            explain: "The slowest frame in each second. A tall spike is a stutter you may have felt as a jolt; a low, flat line is smooth.".to_string(),
+            points: pick(&|s| {
+                let slowest = s.fps.as_ref()?.frame_hist.iter().map(|(b, _)| *b).max()?;
+                Some(f64::from(slowest) / 2.0)
+            }),
+            bands: gpu_bands.clone(),
+            band_class: "gpu",
+            away: away_bands.clone(),
+            y: YAxis::FromZero,
+        },
+        ChartData {
             title: "GPU temperature",
             unit: "°C",
             explain: explain(
