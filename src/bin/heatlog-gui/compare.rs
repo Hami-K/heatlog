@@ -198,8 +198,9 @@ pub fn compare_view(ui: &mut Ui, c: &mut Compared) -> bool {
     let p = pal(ui);
     let colors = [p.cool, p.accent];
 
-    // Verdicts, side by side.
-    kit::flow(ui, 2, 320.0, 150.0, |ui, i, rect| {
+    // Verdicts, side by side. Cards are a fixed height, so they stack
+    // rather than squeeze: narrower, a long verdict ran out of the card.
+    kit::flow(ui, 2, 420.0, 150.0, |ui, i, rect| {
         let (name, l) = match i {
             0 => ("Before", &c.before),
             _ => ("After", &c.after),

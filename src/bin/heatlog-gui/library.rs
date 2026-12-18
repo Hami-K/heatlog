@@ -323,7 +323,14 @@ pub fn library(ui: &mut Ui, app: &mut App) -> Option<Nav> {
         .cloned()
         .collect();
     let filter = app.library.filter;
-    ui.horizontal(|ui| {
+    let search_field = |ui: &mut Ui, search: &mut String| {
+        let width = ui.available_width().clamp(160.0, 300.0);
+        let hint = format!("{}  Search games", icons::MAGNIFYING_GLASS);
+        kit::text_field(ui, search, &hint, width);
+    };
+    // The search box sits beside the chips when there is room, else below.
+    let mut search_below = false;
+    ui.horizontal_wrapped(|ui| {
         let chips = [
             (Filter::All, None, None, "All", yours.len() + others.len()),
             (Filter::Yours, None, None, "Your games", yours.len()),
@@ -347,16 +354,17 @@ pub fn library(ui: &mut Ui, app: &mut App) -> Option<Nav> {
                 app.library.filter = value;
             }
         }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let width = ui.available_width().clamp(160.0, 300.0);
-            kit::text_field(
-                ui,
-                &mut app.library.search,
-                &format!("{}  Search games", icons::MAGNIFYING_GLASS),
-                width,
-            );
-        });
+        search_below = kit::room_left(ui) < 180.0;
+        if !search_below {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                search_field(ui, &mut app.library.search);
+            });
+        }
     });
+    if search_below {
+        ui.add_space(10.0);
+        search_field(ui, &mut app.library.search);
+    }
     ui.add_space(GAP + 8.0);
 
     let mut act = Act::None;
@@ -761,11 +769,26 @@ fn game_page(ui: &mut Ui, app: &mut App, game: &Game) -> Option<Nav> {
     let listed = game.exe.as_deref().is_some_and(|e| in_games(app, e));
     let mut act = Act::None;
 
-    // Header: icon, name, where it comes from, and its two buttons.
+    // Header: icon, name, where it comes from, and its two buttons, which
+    // go below when the name would have too little room beside them.
+    let buttons = |ui: &mut Ui, act: &mut Act| {
+        hide_button(ui, game, act);
+        if !game.dir.as_os_str().is_empty()
+            && kit::outline_button(ui, format!("{}  Open folder", icons::FOLDER))
+                .on_hover_text(game.dir.display().to_string())
+                .clicked()
+        {
+            heatlog::shell::open(&game.dir);
+        }
+    };
+    let buttons_below = ui.available_width() - 108.0 < 300.0 + 280.0;
     ui.horizontal(|ui| {
         icon(ui, app.library.icons.get(&game.name), &game.name, 96.0);
         ui.add_space(12.0);
-        let text_w = (ui.available_width() - 300.0).max(240.0);
+        let text_w = match buttons_below {
+            true => ui.available_width(),
+            false => ui.available_width() - 300.0,
+        };
         ui.allocate_ui_with_layout(
             egui::vec2(text_w, 96.0),
             egui::Layout::top_down(egui::Align::Min),
@@ -813,17 +836,20 @@ fn game_page(ui: &mut Ui, app: &mut App, game: &Game) -> Option<Nav> {
                 });
             },
         );
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            hide_button(ui, game, &mut act);
-            if !game.dir.as_os_str().is_empty()
-                && kit::outline_button(ui, format!("{}  Open folder", icons::FOLDER))
-                    .on_hover_text(game.dir.display().to_string())
-                    .clicked()
-            {
-                heatlog::shell::open(&game.dir);
-            }
-        });
+        if !buttons_below {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                buttons(ui, &mut act);
+            });
+        }
     });
+    if buttons_below {
+        ui.add_space(12.0);
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), 40.0),
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| buttons(ui, &mut act),
+        );
+    }
     ui.add_space(GAP + 8.0);
 
     let s = stats(app, game.exe.as_deref());

@@ -1480,18 +1480,6 @@ impl App {
                     );
                 });
                 ui.add_space(22.0);
-                let mut clicked = None;
-                for item in self.nav_items() {
-                    let selected = self.view.is_none() && self.page == item.page
-                        || (self.view.is_some() && item.page == Page::Recordings);
-                    if nav_item(ui, selected, &item) {
-                        clicked = Some(item.page);
-                    }
-                    ui.add_space(4.0);
-                }
-                if let Some(page) = clicked {
-                    self.go(Nav::Page(page));
-                }
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                     let version = heatlog::update::current_version();
                     let state = match (&self.update, &self.update_checked) {
@@ -1509,14 +1497,24 @@ impl App {
                         version_label.on_hover_text(reason);
                     }
                     ui.add_space(6.0);
-                    if let Some(choice) =
-                        kit::segmented(ui, &theme::Choice::ALL, self.theme, ui.available_width())
-                    {
-                        self.set_theme(ctx, choice);
+                    // Theme is in Settings too: on a short window it gives
+                    // way, so every page fits without scrolling the list.
+                    let nav_h: f32 = (self.nav_items().iter())
+                        .map(|item| nav_height(item, false) + 4.0)
+                        .sum();
+                    if ui.available_height() >= nav_h + 90.0 {
+                        if let Some(choice) = kit::segmented(
+                            ui,
+                            &theme::Choice::ALL,
+                            self.theme,
+                            ui.available_width(),
+                        ) {
+                            self.set_theme(ctx, choice);
+                        }
+                        ui.add_space(2.0);
+                        kit::eyebrow(ui, "Theme");
+                        ui.add_space(12.0);
                     }
-                    ui.add_space(2.0);
-                    kit::eyebrow(ui, "Theme");
-                    ui.add_space(12.0);
                     if let Some(status) = self.status_text() {
                         let status = status.to_string();
                         ui.add(
@@ -1532,6 +1530,29 @@ impl App {
                     if self.recording.is_some() {
                         self.recording_card(ui);
                     }
+                    // The pages fill what is left above, and scroll when a
+                    // short window has too little room for them all.
+                    ui.add_space(8.0);
+                    ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                        egui::ScrollArea::vertical()
+                            .id_salt("nav")
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                let compact = ui.available_height() < nav_h;
+                                let mut clicked = None;
+                                for item in self.nav_items() {
+                                    let selected = self.view.is_none() && self.page == item.page
+                                        || (self.view.is_some() && item.page == Page::Recordings);
+                                    if nav_item(ui, selected, &item, compact) {
+                                        clicked = Some(item.page);
+                                    }
+                                    ui.add_space(4.0);
+                                }
+                                if let Some(page) = clicked {
+                                    self.go(Nav::Page(page));
+                                }
+                            });
+                    });
                 });
             });
     }
@@ -1665,10 +1686,19 @@ impl NavItem<'_> {
 
 /// One sidebar row, painted directly: icon, title, a live value, and a
 /// small graph on the right. Text that does not fit ends in "...".
-fn nav_item(ui: &mut egui::Ui, selected: bool, item: &NavItem) -> bool {
+/// The height of a sidebar row; `compact` for a short window.
+fn nav_height(item: &NavItem, compact: bool) -> f32 {
+    match (item.sub.is_some(), compact) {
+        (true, false) => 60.0,
+        (true, true) => 50.0,
+        (false, _) => 46.0,
+    }
+}
+
+fn nav_item(ui: &mut egui::Ui, selected: bool, item: &NavItem, compact: bool) -> bool {
     use theme::font;
     let p = theme::pal(ui);
-    let height = if item.sub.is_some() { 60.0 } else { 46.0 };
+    let height = nav_height(item, compact);
     let (rect, response) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), height),
         egui::Sense::click(),

@@ -10,6 +10,13 @@
   and in Settings, looks again every 3 seconds, and switches to it with no
   restart. The real problem is only shown if it has not answered after 45
   seconds.
+- Narrow windows no longer clip or overlap anything. The Recordings table
+  always fits its card and the delete button stays visible: when space runs
+  out it hides the Activity column first, then CPU peak and GPU peak.
+  Settings moves its side menu above the page below 760 points wide and
+  stacks each control under its text. The Library search, game page buttons,
+  Compare verdicts, Your games pickers and the sidebar make room the same
+  way. The smallest window is still 880 × 600.
 
 ### Removed
 - The command line tool (`heatlog-cli.exe`) and its terminal dashboard.

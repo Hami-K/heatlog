@@ -296,18 +296,53 @@ fn matches(row: &Row, query: &str) -> bool {
 
 /// Column widths after the session column, which takes what is left.
 const COLUMNS: [(&str, f32); 6] = [
-    ("Length", 90.0),
+    ("Length", 70.0),
     ("CPU peak", 90.0),
     ("GPU peak", 90.0),
-    ("FPS", 70.0),
-    ("Verdict", 180.0),
+    ("FPS", 60.0),
+    ("Verdict", 170.0),
     ("Activity", 130.0),
 ];
 const VERDICT: usize = 4;
 const ACTIVITY: usize = 5;
-const SESSION_MIN: f32 = 240.0;
+/// The columns given up, in turn, when the table is too narrow: the
+/// activity line, then both peaks. Session, length, FPS, verdict and
+/// delete always stay.
+const DROP_ORDER: [&[usize]; 2] = [&[ACTIVITY], &[1, 2]];
+const SESSION_MIN: f32 = 150.0;
 const DELETE_W: f32 = 40.0;
 const ROW_H: f32 = 68.0;
+
+/// Which columns fit in `width`, beside a session column of at least
+/// `SESSION_MIN` and the delete button.
+fn shown_columns(width: f32) -> [bool; 6] {
+    let used = |shown: &[bool; 6]| -> f32 {
+        let columns: f32 = (COLUMNS.iter().zip(shown))
+            .filter(|(_, on)| **on)
+            .map(|((_, w), _)| w)
+            .sum();
+        SESSION_MIN + columns + DELETE_W
+    };
+    let mut shown = [true; 6];
+    for drop in DROP_ORDER {
+        if used(&shown) <= width {
+            break;
+        }
+        for &i in drop {
+            shown[i] = false;
+        }
+    }
+    shown
+}
+
+/// The width the shown columns and the delete button take.
+fn fixed_width(shown: &[bool; 6]) -> f32 {
+    (COLUMNS.iter().zip(shown))
+        .filter(|(_, on)| **on)
+        .map(|((_, w), _)| w)
+        .sum::<f32>()
+        + DELETE_W
+}
 
 pub fn recordings(ui: &mut Ui, app: &mut App) {
     let p = pal(ui);
@@ -392,33 +427,30 @@ pub fn recordings(ui: &mut Ui, app: &mut App) {
     let mut confirm = app.confirm_delete.clone();
     kit::card(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
-        let fixed: f32 = COLUMNS.iter().map(|(_, w)| w).sum::<f32>() + DELETE_W;
-        let width = ui.available_width().max(SESSION_MIN + fixed);
-        egui::ScrollArea::horizontal()
-            .id_salt("recordings-table")
-            .auto_shrink([false, true])
-            .show(ui, |ui| {
-                header_row(ui, width - fixed);
-                if shown.is_empty() {
-                    ui.add_space(16.0);
-                    ui.label(kit::muted(ui, "No recordings match."));
-                    ui.add_space(8.0);
-                }
-                for (n, &i) in shown.iter().enumerate() {
-                    let row = &app.recordings.rows[i];
-                    let pending = confirm.as_deref() == Some(row.path.as_path());
-                    let picked = app.picking.as_ref().map(|p| p.contains(&row.path));
-                    let last = n + 1 == shown.len();
-                    match table_row(ui, row, width, width - fixed, pending, picked, last) {
-                        RowAction::None => {}
-                        RowAction::Open if picked.is_some() => toggle = Some(row.path.clone()),
-                        RowAction::Open => open = Some(row.path.clone()),
-                        RowAction::AskDelete => confirm = Some(row.path.clone()),
-                        RowAction::Delete => delete = Some(row.path.clone()),
-                        RowAction::Cancel => confirm = None,
-                    }
-                }
-            });
+        let width = ui.available_width();
+        let shown_cols = shown_columns(width);
+        let fixed = fixed_width(&shown_cols);
+        header_row(ui, width - fixed, &shown_cols);
+        if shown.is_empty() {
+            ui.add_space(16.0);
+            ui.label(kit::muted(ui, "No recordings match."));
+            ui.add_space(8.0);
+        }
+        for (n, &i) in shown.iter().enumerate() {
+            let row = &app.recordings.rows[i];
+            let pending = confirm.as_deref() == Some(row.path.as_path());
+            let picked = app.picking.as_ref().map(|p| p.contains(&row.path));
+            let last = n + 1 == shown.len();
+            let session_w = width - fixed;
+            match table_row(ui, row, session_w, &shown_cols, pending, picked, last) {
+                RowAction::None => {}
+                RowAction::Open if picked.is_some() => toggle = Some(row.path.clone()),
+                RowAction::Open => open = Some(row.path.clone()),
+                RowAction::AskDelete => confirm = Some(row.path.clone()),
+                RowAction::Delete => delete = Some(row.path.clone()),
+                RowAction::Cancel => confirm = None,
+            }
+        }
     });
     app.confirm_delete = confirm;
     if let Some(path) = delete {
@@ -527,9 +559,9 @@ fn filter_chip(ui: &mut Ui, label: &str, selected: bool) -> egui::Response {
     response
 }
 
-fn header_row(ui: &mut Ui, session_w: f32) {
+fn header_row(ui: &mut Ui, session_w: f32, shown: &[bool; 6]) {
     let p = pal(ui);
-    let fixed: f32 = COLUMNS.iter().map(|(_, w)| w).sum::<f32>() + DELETE_W;
+    let fixed = fixed_width(shown);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(session_w + fixed, 36.0), Sense::hover());
     let mut x = rect.left();
     let mut label = |text: &str, w: f32| {
@@ -543,8 +575,8 @@ fn header_row(ui: &mut Ui, session_w: f32) {
         x += w;
     };
     label("Session", session_w);
-    for (name, w) in COLUMNS {
-        label(name, w);
+    for ((name, w), _) in COLUMNS.iter().zip(shown).filter(|(_, on)| **on) {
+        label(name, *w);
     }
     ui.painter().line_segment(
         [rect.left_bottom(), rect.right_bottom()],
@@ -563,14 +595,15 @@ enum RowAction {
 fn table_row(
     ui: &mut Ui,
     row: &Row,
-    width: f32,
     session_w: f32,
+    shown: &[bool; 6],
     pending: bool,
     // Some(ticked) while picking two to compare.
     picked: Option<bool>,
     last: bool,
 ) -> RowAction {
     let p = pal(ui);
+    let width = session_w + fixed_width(shown);
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, ROW_H), Sense::click());
     if response.hovered() && !pending {
         ui.painter().rect_filled(
@@ -637,36 +670,11 @@ fn table_row(
     );
 
     let mut x = rect.left() + session_w;
-    let peak = |t: Option<f64>| t.map_or("—".to_string(), |t| format!("{t:.0} °C"));
-    let extra = row.extra.as_ref();
-    for (i, text) in [
-        fmt_time(row.duration_secs),
-        peak(extra.and_then(|e| e.cpu_peak_c)),
-        peak(extra.and_then(|e| e.gpu_peak_c)),
-        extra
-            .and_then(|e| e.avg_fps)
-            .map_or("—".to_string(), |f| format!("{f:.0}")),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        text_in(
-            ui,
-            text,
-            font::mono(14.0),
-            p.text,
-            egui::pos2(x, cy),
-            COLUMNS[i].1 - 10.0,
-        );
-        x += COLUMNS[i].1;
-    }
-
     let mut action = RowAction::None;
-    let rest = Rect::from_min_max(
-        egui::pos2(x, rect.top()),
-        egui::pos2(rect.right(), rect.bottom()),
-    );
     if pending {
+        // Over every column but the session's, so it fits however many
+        // columns are shown.
+        let rest = Rect::from_min_max(egui::pos2(x, rect.top()), rect.right_bottom());
         let mut child = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(rest.shrink2(egui::vec2(0.0, 16.0)))
@@ -680,6 +688,32 @@ fn table_row(
             action = RowAction::Cancel;
         }
         return action;
+    }
+    let peak = |t: Option<f64>| t.map_or("—".to_string(), |t| format!("{t:.0} °C"));
+    let extra = row.extra.as_ref();
+    for (i, text) in [
+        fmt_time(row.duration_secs),
+        peak(extra.and_then(|e| e.cpu_peak_c)),
+        peak(extra.and_then(|e| e.gpu_peak_c)),
+        extra
+            .and_then(|e| e.avg_fps)
+            .map_or("—".to_string(), |f| format!("{f:.0}")),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if !shown[i] {
+            continue;
+        }
+        text_in(
+            ui,
+            text,
+            font::mono(14.0),
+            p.text,
+            egui::pos2(x, cy),
+            COLUMNS[i].1 - 10.0,
+        );
+        x += COLUMNS[i].1;
     }
 
     // Verdict pill.
@@ -696,7 +730,7 @@ fn table_row(
     x += COLUMNS[VERDICT].1;
 
     // Activity.
-    if let Some(e) = extra.filter(|e| e.spark.len() >= 2) {
+    if let Some(e) = extra.filter(|e| shown[ACTIVITY] && e.spark.len() >= 2) {
         let spark = Rect::from_min_size(
             egui::pos2(x, cy - 16.0),
             egui::vec2(COLUMNS[ACTIVITY].1 - 16.0, 32.0),
@@ -719,7 +753,9 @@ fn table_row(
         let line = if color == p.muted { p.accent } else { color };
         kit::line_area(ui.painter(), &points, spark.bottom(), line, 0.25);
     }
-    x += COLUMNS[ACTIVITY].1;
+    if shown[ACTIVITY] {
+        x += COLUMNS[ACTIVITY].1;
+    }
 
     if picked.is_some() {
         return match response.clicked() {
@@ -746,6 +782,29 @@ fn table_row(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn columns_are_given_up_least_important_first() {
+        let all = [true; 6];
+        assert_eq!(shown_columns(1000.0), all);
+        // Not quite room for everything: the activity line goes.
+        let no_activity = [true, true, true, true, true, false];
+        assert_eq!(
+            shown_columns(SESSION_MIN + fixed_width(&all) - 1.0),
+            no_activity
+        );
+        // Then both peaks, never one without the other.
+        let core = [true, false, false, true, true, false];
+        assert_eq!(
+            shown_columns(SESSION_MIN + fixed_width(&no_activity) - 1.0),
+            core
+        );
+        // Session, length, FPS, verdict and delete stay at any width.
+        assert_eq!(shown_columns(100.0), core);
+        // The narrowest window still fits them: 880 wide less the sidebar,
+        // page margins and card padding leaves about 500.
+        assert!(SESSION_MIN + fixed_width(&core) <= 500.0);
+    }
 
     fn extra(class: &'static str, slowdowns: usize, known: bool) -> RowExtra {
         RowExtra {

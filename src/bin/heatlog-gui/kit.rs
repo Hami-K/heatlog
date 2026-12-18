@@ -30,6 +30,12 @@ pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
         .inner
 }
 
+/// What is left of the current row, from where the next widget would go.
+/// `available_width` gives the whole row in a layout that wraps.
+pub fn room_left(ui: &Ui) -> f32 {
+    ui.max_rect().right() - ui.cursor().min.x
+}
+
 /// A card filling exactly `rect`. Content is clipped to the card, so a
 /// window too small for it never paints over the card beside it.
 pub fn card_in<R>(ui: &mut Ui, rect: Rect, add: impl FnOnce(&mut Ui) -> R) -> R {
@@ -816,9 +822,14 @@ pub fn setting_row(
 ) {
     let p = pal(ui);
     let width = ui.available_width();
-    let text_w = (width - control_width - GAP).max(200.0);
-    ui.horizontal(|ui| {
-        let text = ui.allocate_ui_with_layout(
+    // Too narrow for both side by side: the control goes under its text.
+    let stacked = width < TEXT_MIN + control_width + GAP;
+    let text_w = match stacked {
+        true => width,
+        false => width - control_width - GAP,
+    };
+    let text = |ui: &mut Ui| {
+        ui.allocate_ui_with_layout(
             egui::vec2(text_w, 0.0),
             Layout::top_down(Align::Min),
             |ui| {
@@ -840,8 +851,16 @@ pub fn setting_row(
                     ui.add(egui::Label::new(muted(ui, description)).wrap());
                 }
             },
-        );
-        let height = text.response.rect.height();
+        )
+    };
+    if stacked {
+        text(ui);
+        ui.add_space(8.0);
+        ui.horizontal_wrapped(control);
+        return;
+    }
+    ui.horizontal(|ui| {
+        let height = text(ui).response.rect.height();
         ui.allocate_ui_with_layout(
             egui::vec2(ui.available_width(), height),
             Layout::right_to_left(Align::Center),
@@ -849,6 +868,9 @@ pub fn setting_row(
         );
     });
 }
+
+/// The narrowest a setting's text gets beside its control.
+const TEXT_MIN: f32 = 220.0;
 
 /// One cell of a stat strip.
 pub struct Stat {
@@ -925,8 +947,20 @@ pub fn side_tabs<T: Copy + PartialEq>(
     let p = pal(ui);
     let mut picked = None;
     for (i, (value, icon, label)) in tabs.iter().enumerate() {
-        let (rect, response) =
-            ui.allocate_exact_size(egui::vec2(ui.available_width(), 44.0), Sense::click());
+        // Laid out in a row (a narrow window), each tab is as wide as its
+        // label; in a column, as wide as the column.
+        let width = match ui.layout().is_horizontal() {
+            true => {
+                let font = font::semibold(15.0);
+                ui.painter()
+                    .layout_no_wrap(label.to_string(), font, p.text)
+                    .size()
+                    .x
+                    + 64.0
+            }
+            false => ui.available_width(),
+        };
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 44.0), Sense::click());
         let selected = *value == current;
         if selected {
             ui.painter()

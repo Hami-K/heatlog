@@ -13,6 +13,7 @@ use std::time::Instant;
 
 use eframe::egui;
 
+use crate::pages::SettingsTab;
 use crate::{compare, theme, view, App, Nav, Page};
 
 enum Go {
@@ -200,12 +201,68 @@ const OPTIMISE_STEPS: &[Step] = &[
     },
 ];
 
+/// Every page and Settings tab, for checking layouts at one window size:
+/// `--set pages --size 880x600` (or `max`), with `--light` for the light
+/// theme, over the test fixtures.
+const PAGE_STEPS: &[Step] = &[
+    page("overview", Go::Page(Page::Overview)),
+    page("cpu", Go::Page(Page::Cpu)),
+    page("gpu", Go::Page(Page::Gpu)),
+    page("memory", Go::Page(Page::Memory)),
+    page("library", Go::Page(Page::Library)),
+    page(
+        "game",
+        Go::Do(
+            |app| {
+                app.go(Nav::Page(Page::Library));
+                app.library.open = app.library.games.first().map(|g| g.name.clone());
+            },
+            0.0,
+        ),
+    ),
+    page("optimise", Go::Page(Page::Optimise)),
+    page("recordings", Go::Page(Page::Recordings)),
+    page("session", Go::Open("siege-hot-1.jsonl")),
+    page(
+        "compare",
+        Go::Compare("siege-hot-1.jsonl", "siege-cool.jsonl"),
+    ),
+    page("temp-setup", Go::Page(Page::TempSetup)),
+    page("set-general", Go::Do(|a| tab(a, SettingsTab::General), 0.0)),
+    page("set-games", Go::Do(|a| tab(a, SettingsTab::Games), 0.0)),
+    page(
+        "set-recording",
+        Go::Do(|a| tab(a, SettingsTab::Recording), 0.0),
+    ),
+    page("set-sensors", Go::Do(|a| tab(a, SettingsTab::Sensors), 0.0)),
+    page("set-updates", Go::Do(|a| tab(a, SettingsTab::Updates), 0.0)),
+    page("set-privacy", Go::Do(|a| tab(a, SettingsTab::Privacy), 0.0)),
+];
+
+const fn page(file: &'static str, go: Go) -> Step {
+    Step {
+        file,
+        dark: true,
+        go,
+        settle: 2.0,
+    }
+}
+
+fn tab(app: &mut App, tab: SettingsTab) {
+    app.go(Nav::Page(Page::Settings));
+    app.settings_tab = tab;
+}
+
 struct Run {
     out: PathBuf,
     steps: &'static [Step],
     step: usize,
     entered: Option<Instant>,
     asked: bool,
+    /// The window size to take the shots at: "880x600", or "max".
+    size: Option<String>,
+    /// Every shot in the light theme.
+    light: bool,
 }
 
 static RUN: Mutex<Option<Run>> = Mutex::new(None);
@@ -232,11 +289,14 @@ pub fn from_args() {
                 Some("away") => AWAY_STEPS,
                 Some("library") => LIBRARY_STEPS,
                 Some("optimise") => OPTIMISE_STEPS,
+                Some("pages") => PAGE_STEPS,
                 _ => STEPS,
             },
             step: 0,
             entered: None,
             asked: false,
+            size: value("--size"),
+            light: args.iter().any(|a| a == "--light"),
         });
     }
 }
@@ -266,8 +326,20 @@ pub fn tick(app: &mut App, ctx: &egui::Context) {
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         return;
     };
+    if run.step == 0 && run.entered.is_none() {
+        use egui::ViewportCommand as V;
+        match run.size.as_deref() {
+            Some("max") => ctx.send_viewport_cmd(V::Maximized(true)),
+            Some(size) => {
+                let (w, h) = size.split_once('x').expect("--size WxH");
+                let size = egui::vec2(w.parse().expect("width"), h.parse().expect("height"));
+                ctx.send_viewport_cmd(V::InnerSize(size));
+            }
+            None => {}
+        }
+    }
     let entered = *run.entered.get_or_insert_with(|| {
-        let choice = if step.dark {
+        let choice = if step.dark && !run.light {
             theme::Choice::Dark
         } else {
             theme::Choice::Light

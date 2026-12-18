@@ -1017,6 +1017,9 @@ impl SettingsTab {
     }
 }
 
+/// Below this page width the Settings tabs move from the side to a row.
+const SETTINGS_SIDE_TABS_MIN: f32 = 760.0;
+
 pub fn settings(ui: &mut egui::Ui, app: &mut App) -> Option<Nav> {
     let base = app.settings_base.clone();
     let mut nav = None;
@@ -1025,6 +1028,17 @@ pub fn settings(ui: &mut egui::Ui, app: &mut App) -> Option<Nav> {
 
     let marked = SettingsTab::ALL.map(|(t, _, _)| t.changed(&app.settings, &base));
     let width = ui.available_width();
+    // Narrow: the tabs become a row above the content, which then keeps
+    // the whole width.
+    if width < SETTINGS_SIDE_TABS_MIN {
+        ui.horizontal_wrapped(|ui| {
+            if let Some(picked) = kit::side_tabs(ui, &SettingsTab::ALL, app.settings_tab, &marked) {
+                app.settings_tab = picked;
+            }
+        });
+        ui.add_space(GAP);
+        return settings_tab(ui, app, &base);
+    }
     let tabs_w = (width * 0.26).clamp(200.0, 300.0);
     let gap = GAP * 2.0;
     ui.horizontal_top(|ui| {
@@ -1427,7 +1441,7 @@ fn config_footer(ui: &mut egui::Ui) {
         .inner_margin(egui::Margin::symmetric(20.0, 14.0))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 ui.label(RichText::new(icons::FOLDER).color(p.muted));
                 ui.label(kit::muted(ui, "Settings are saved in"));
@@ -1437,23 +1451,42 @@ fn config_footer(ui: &mut egui::Ui) {
                         .color(p.text),
                 );
                 if let Some(dir) = path.as_ref().and_then(|p| p.parent()) {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if kit::outline_button(ui, "Open folder").clicked() {
-                            heatlog::shell::open(dir);
+                    // Right-aligned when it fits on the line, else wrapped below.
+                    let open = |ui: &mut egui::Ui| kit::outline_button(ui, "Open folder").clicked();
+                    let clicked = match kit::room_left(ui) >= 140.0 {
+                        true => {
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), open)
+                                .inner
                         }
-                    });
+                        false => open(ui),
+                    };
+                    if clicked {
+                        heatlog::shell::open(dir);
+                    }
                 }
             });
         });
 }
+
+/// The width a Your games picker takes for its label alone.
+const PICKER_MIN: f32 = 340.0;
 
 /// The Your games list: one editable line per game, a line to type a new
 /// one, and the two pickers.
 fn your_games_list(ui: &mut egui::Ui, app: &mut App, base: &crate::SettingsDraft) {
     // Narrower than FIELD_W when the window is: two fixed-width pickers
     // side by side pushed the whole tab past the window's edge.
-    let field_w = (ui.available_width() - 90.0).clamp(160.0, FIELD_W);
-    let picker_w = ((ui.available_width() - 12.0) / 2.0).clamp(160.0, FIELD_W);
+    let width = ui.available_width();
+    let gap = ui.spacing().item_spacing.x;
+    // Room for the Add button and the field's own 12 pt margins.
+    let field_w = (width - 100.0 - gap).clamp(160.0, FIELD_W);
+    // A picker is never narrower than its label (about 330 pt), so they
+    // sit side by side only when two of those fit, else one under the other.
+    let pickers_in_a_row = width >= 2.0 * PICKER_MIN + gap;
+    let picker_w = match pickers_in_a_row {
+        true => ((width - gap) / 2.0).min(FIELD_W),
+        false => width.min(FIELD_W),
+    };
     let mut remove = None;
     for (i, game) in app.settings.games.iter_mut().enumerate() {
         ui.horizontal(|ui| {
@@ -1482,7 +1515,11 @@ fn your_games_list(ui: &mut egui::Ui, app: &mut App, base: &crate::SettingsDraft
         }
     });
     let mut picked = None;
-    ui.horizontal(|ui| {
+    let layout = match pickers_in_a_row {
+        true => egui::Layout::left_to_right(egui::Align::Center),
+        false => egui::Layout::top_down(egui::Align::Min),
+    };
+    ui.with_layout(layout, |ui| {
         let listed = |exe: &str| {
             app.settings
                 .games
