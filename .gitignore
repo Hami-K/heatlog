@@ -16,3 +16,6 @@ Thumbs.db
 
 # Website build output
 /site/_out
+
+# Local knowledge graph of the repo
+graphify-out/
