@@ -52,6 +52,8 @@ pub struct Splash {
     temps: Step,
     temps_since: Option<Instant>,
     temps_found: &'static str,
+    /// A source that is there but still starting, e.g. "PawnIO".
+    temps_starting: Option<&'static str>,
     pub updates: Step,
     closing: Option<Instant>,
 }
@@ -194,11 +196,15 @@ fn shrink(src: &[f32], w: usize, h: usize, dw: usize, dh: usize) -> Vec<f32> {
 }
 
 /// Where the wait for a first CPU temperature stands.
-fn temps_step(reading: bool, possible: bool, waited: Duration) -> Step {
+/// A source still starting is not waited for past `TEMP_WAIT` either: the
+/// app opens and picks it up when it answers.
+fn temps_step(reading: bool, possible: bool, starting: bool, waited: Duration) -> Step {
     if reading {
         Step::Done
     } else if !possible {
         Step::Failed("none set up".to_string())
+    } else if waited >= TEMP_WAIT && starting {
+        Step::Failed("still starting".to_string())
     } else if waited >= TEMP_WAIT {
         Step::Failed("none yet".to_string())
     } else {
@@ -220,6 +226,7 @@ impl Splash {
             temps: Step::Running,
             temps_since: None,
             temps_found: "",
+            temps_starting: None,
             updates: if check_updates {
                 Step::Running
             } else {
@@ -232,12 +239,19 @@ impl Splash {
     /// Called each frame once the sensors are known: whether a sample has
     /// had a CPU temperature yet, whether one could still come, and from
     /// where.
-    pub fn temps(&mut self, reading: bool, possible: bool, source: Option<&'static str>) {
+    pub fn temps(
+        &mut self,
+        reading: bool,
+        possible: bool,
+        source: Option<&'static str>,
+        starting: Option<&'static str>,
+    ) {
         if self.temps != Step::Running {
             return;
         }
         let since = *self.temps_since.get_or_insert_with(Instant::now);
-        self.temps = temps_step(reading, possible, since.elapsed());
+        self.temps_starting = starting;
+        self.temps = temps_step(reading, possible, starting.is_some(), since.elapsed());
         if let (Step::Done, Some(source)) = (&self.temps, source) {
             self.temps_found = source;
         }
@@ -400,9 +414,10 @@ impl Splash {
             (Step::Running, _) | (_, true) => "Finding sensors".to_string(),
             _ => format!("Finding sensors: {}", self.sensors_found),
         };
-        let temps = match self.temps_found {
-            "" => "Finding temperature sources".to_string(),
-            found => format!("Finding temperature sources: {found}"),
+        let temps = match (self.temps_found, self.temps_starting) {
+            ("", Some(starting)) => crate::pages::waiting_for(starting),
+            ("", None) => "Finding temperature sources".to_string(),
+            (found, _) => format!("Finding temperature sources: {found}"),
         };
         // Only the update check carries on once the app is open.
         let rows: [(&str, &Step, bool); 4] = [
@@ -536,17 +551,24 @@ mod tests {
     #[test]
     fn the_temperature_wait_ends_on_a_reading_or_when_it_cannot_come() {
         let soon = Duration::from_secs(2);
-        assert_eq!(temps_step(true, true, soon), Step::Done);
-        assert_eq!(temps_step(false, true, soon), Step::Running);
+        assert_eq!(temps_step(true, true, false, soon), Step::Done);
+        assert_eq!(temps_step(false, true, false, soon), Step::Running);
         // Nothing set up: no waiting at all.
         assert!(matches!(
-            temps_step(false, false, Duration::ZERO),
+            temps_step(false, false, false, Duration::ZERO),
             Step::Failed(_)
         ));
-        assert!(matches!(
-            temps_step(false, true, TEMP_WAIT),
-            Step::Failed(_)
-        ));
+        assert_eq!(
+            temps_step(false, true, false, TEMP_WAIT),
+            Step::Failed("none yet".to_string())
+        );
+        // A source still starting is waited for, then the app opens with
+        // it still on its way rather than reported missing.
+        assert_eq!(temps_step(false, true, true, soon), Step::Running);
+        assert_eq!(
+            temps_step(false, true, true, TEMP_WAIT),
+            Step::Failed("still starting".to_string())
+        );
     }
 
     #[test]

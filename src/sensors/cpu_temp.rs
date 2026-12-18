@@ -2,7 +2,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -82,8 +82,7 @@ impl Throttle {
 /// HWiNFO, exactly as before. A source named in the config is the only
 /// one tried.
 pub fn detect(cfg: &Config, caps: &Capabilities) -> Option<Box<dyn CpuTempSource>> {
-    let pinned = cfg.temp_source.trim().to_ascii_lowercase();
-    let wanted = |name: &str| pinned == "auto" || pinned.is_empty() || pinned == name;
+    let wanted = |name: &str| wanted(cfg, name);
 
     if wanted("pawnio") && caps.pawnio_usable() {
         if let Ok(source) = pawnio::detect() {
@@ -102,6 +101,60 @@ pub fn detect(cfg: &Config, caps: &Capabilities) -> Option<Box<dyn CpuTempSource
         return Some(Box::new(HwInfoShm));
     }
     None
+}
+
+/// Whether the config lets heatlog try this source (lower-case name).
+fn wanted(cfg: &Config, name: &str) -> bool {
+    let pinned = cfg.temp_source.trim().to_ascii_lowercase();
+    pinned == "auto" || pinned.is_empty() || pinned == name
+}
+
+/// How long a source that is there but not answering yet counts as
+/// starting. After sign-in PawnIO's driver, LibreHardwareMonitor's web
+/// server and HWiNFO's shared memory can each take a while; past this,
+/// the real problem is shown.
+pub const START_PATIENCE: Duration = Duration::from_secs(45);
+
+/// The sources that can be slow to start, in the order they are preferred.
+const STARTING_ORDER: [&str; 3] = ["PawnIO", "LibreHardwareMonitor", "HWiNFO"];
+
+/// Remembers since when each source has been there but silent.
+#[derive(Debug, Default)]
+pub struct Waiting {
+    since: [Option<Instant>; 3],
+    told: Option<&'static str>,
+}
+
+impl Waiting {
+    /// Takes which sources are there but silent right now, in
+    /// `STARTING_ORDER`, and returns the first one still within its
+    /// patience. A source that answers, or goes away, starts over.
+    pub fn update(&mut self, silent: [bool; 3], now: Instant) -> Option<&'static str> {
+        for (since, silent) in self.since.iter_mut().zip(silent) {
+            if !silent {
+                *since = None;
+            } else if since.is_none() {
+                *since = Some(now);
+            }
+        }
+        self.told = self.pending(now);
+        self.told
+    }
+
+    /// What the last `update` said, so the caller keeps looking until the
+    /// window has heard that the wait is over.
+    pub fn told(&self) -> Option<&'static str> {
+        self.told
+    }
+
+    /// The first source still starting, without looking again.
+    pub fn pending(&self, now: Instant) -> Option<&'static str> {
+        STARTING_ORDER
+            .into_iter()
+            .zip(self.since)
+            .find(|(_, since)| since.is_some_and(|t| now.duration_since(t) < START_PATIENCE))
+            .map(|(name, _)| name)
+    }
 }
 
 /// Returns a source for fan speeds alone, for when the temperature source
@@ -143,6 +196,10 @@ pub struct Availability {
     pub pawnio: PawnIo,
     /// A newer PawnIO than the installed one, when the check found one.
     pub pawnio_update: Option<String>,
+    /// A source that is there but not answering yet, e.g. "PawnIO", while
+    /// it is within `START_PATIENCE`. Its own state below is what it will
+    /// be called if it never answers.
+    pub starting: Option<&'static str>,
 }
 
 /// What the setup page needs to say about PawnIO, in the order the user
@@ -182,7 +239,7 @@ pub fn pawnio_state(caps: &Capabilities) -> PawnIo {
     }
 }
 
-pub fn availability(cfg: &Config, caps: &Capabilities) -> Availability {
+pub fn availability(cfg: &Config, caps: &Capabilities, waiting: &mut Waiting) -> Availability {
     let lhm_url = &cfg.lhm_url;
     let mut sys = System::new();
     sys.refresh_processes(ProcessesToUpdate::All, true);
@@ -201,6 +258,21 @@ pub fn availability(cfg: &Config, caps: &Capabilities) -> Availability {
     }
     .read()
     .is_ok_and(|reading| reading.cpu_temp_c.is_some());
+    let hwinfo_running = running("hwinfo");
+    let lhm_running = running("librehardwaremonitor");
+    let pawnio = pawnio_state(caps);
+    // Installed and elevated, but the driver's device is not there yet:
+    // what PawnIO looks like while Windows is still loading it.
+    let pawnio_silent = caps.elevated
+        && matches!(&pawnio, PawnIo::Blocked(why) if *why == OpenError::DriverRefused.to_string());
+    let starting = waiting.update(
+        [
+            wanted(cfg, "pawnio") && pawnio_silent,
+            wanted(cfg, "librehardwaremonitor") && lhm_running && !lhm_web,
+            wanted(cfg, "hwinfo") && hwinfo_running && !hwinfo_sharing,
+        ],
+        Instant::now(),
+    );
     Availability {
         source: if lhm_web {
             Some("LibreHardwareMonitor")
@@ -209,15 +281,16 @@ pub fn availability(cfg: &Config, caps: &Capabilities) -> Availability {
         } else {
             None
         },
-        hwinfo_running: running("hwinfo"),
+        hwinfo_running,
         hwinfo_sharing,
-        lhm_running: running("librehardwaremonitor"),
+        lhm_running,
         lhm_web,
         lhm_path: find_lhm(&sys),
         hwinfo_path: find_hwinfo(&sys),
         pawnio_version: pawnio::installed_version(),
-        pawnio: pawnio_state(caps),
+        pawnio,
         pawnio_update: caps.pawnio.update_to.clone(),
+        starting,
     }
 }
 
@@ -475,6 +548,46 @@ fn read_reply(stream: &mut impl Read, within: Duration) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const NONE: [bool; 3] = [false; 3];
+    const PAWNIO: [bool; 3] = [true, false, false];
+
+    #[test]
+    fn a_source_that_is_not_there_is_never_starting() {
+        let (mut w, t) = (Waiting::default(), Instant::now());
+        assert_eq!(w.update(NONE, t), None);
+    }
+
+    #[test]
+    fn a_silent_source_is_starting_until_its_patience_runs_out() {
+        let (mut w, t) = (Waiting::default(), Instant::now());
+        assert_eq!(w.update(PAWNIO, t), Some("PawnIO"));
+        // Still silent, but the clock runs from when it was first seen.
+        let almost = t + START_PATIENCE - Duration::from_secs(1);
+        assert_eq!(w.update(PAWNIO, almost), Some("PawnIO"));
+        assert_eq!(w.update(PAWNIO, t + START_PATIENCE), None);
+        assert_eq!(w.pending(t + START_PATIENCE * 2), None);
+    }
+
+    #[test]
+    fn a_source_that_answers_stops_starting_and_starts_over_if_silent_again() {
+        let (mut w, t) = (Waiting::default(), Instant::now());
+        w.update(PAWNIO, t);
+        assert_eq!(w.update(NONE, t + Duration::from_secs(5)), None);
+        let later = t + START_PATIENCE * 3;
+        assert_eq!(w.update(PAWNIO, later), Some("PawnIO"));
+    }
+
+    #[test]
+    fn the_preferred_source_is_named_first() {
+        let (mut w, t) = (Waiting::default(), Instant::now());
+        assert_eq!(w.update([false, true, true], t), Some("LibreHardwareMonitor"));
+        // LibreHardwareMonitor ran out of patience first: HWiNFO, seen
+        // later, is still starting.
+        w.update([false, true, false], t);
+        let mid = t + START_PATIENCE;
+        assert_eq!(w.update([false, true, true], mid), Some("HWiNFO"));
+    }
 
     /// Something else answering on LibreHardwareMonitor's port.
     struct Endless;

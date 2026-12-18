@@ -2,6 +2,15 @@
 
 ## 0.6.1-beta.1 (unreleased)
 
+### Fixed
+- A temperature source that is still starting is no longer reported as
+  missing. Right after Windows starts, PawnIO's driver, LibreHardwareMonitor's
+  web server or HWiNFO's shared memory can take a while. heatlog now says
+  "Starting… waiting for" that source on the start-up screen, the Overview
+  and in Settings, looks again every 3 seconds, and switches to it with no
+  restart. The real problem is only shown if it has not answered after 45
+  seconds.
+
 ### Removed
 - The command line tool (`heatlog-cli.exe`) and its terminal dashboard.
   Everything it did is in the app. The installer no longer installs it and

@@ -1037,8 +1037,9 @@ impl eframe::App for App {
                 // before the next look in 15 s.
                 let reading = self.latest.as_ref().is_some_and(|s| s.cpu_temp_c.is_some());
                 let possible = info.cpu_temp_source.is_some()
+                    || info.avail.starting.is_some()
                     || (info.caps.pawnio_usable() && self.prev.is_none());
-                splash.temps(reading, possible, info.cpu_temp_source);
+                splash.temps(reading, possible, info.cpu_temp_source, info.avail.starting);
             }
             if let Some(answer) = &self.update_checked {
                 splash.updates = match answer {

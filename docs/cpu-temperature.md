@@ -62,6 +62,14 @@ Leave it off and heatlog behaves exactly as before. (Before 0.5.2 this was
 a compatibility flag on the exe, which Windows ignores for programs that
 start at sign-in; heatlog moves an existing flag over to the setting.)
 
+Right after Windows starts, a source can be there but not answering yet:
+PawnIO's driver still loading, LibreHardwareMonitor open but its web server
+not up, or HWiNFO open but its shared memory not ready. heatlog says
+"Starting… waiting for" that source, on the start-up screen, the Overview's
+Sources row and in Settings, and looks again every 3 seconds. When the
+source answers, heatlog switches to it with no restart. If it still has not
+answered after 45 seconds, heatlog shows what is actually wrong instead.
+
 You can pin one source in Settings (or `temp_source` in the config file):
 `auto` uses the best one available, or name `pawnio`,
 `librehardwaremonitor` or `hwinfo` and heatlog uses only that one.

@@ -103,6 +103,21 @@ fn fan_speed_text(rpm: Option<u32>, source: Option<&str>) -> String {
     }
 }
 
+/// The temperature source that is there but not answering yet, if any.
+pub fn starting(app: &App) -> Option<&'static str> {
+    app.info.as_ref().and_then(|i| i.avail.starting)
+}
+
+/// How a source that is still starting is described everywhere.
+pub fn waiting_for(source: &str) -> String {
+    format!("Starting… waiting for {source}")
+}
+
+/// The "Starting" line in a source's card.
+fn starting_line(ui: &mut egui::Ui, source: &str) {
+    ui.label(RichText::new(format!("{}  {}", icons::HOURGLASS, waiting_for(source))).weak());
+}
+
 pub fn cpu(ui: &mut egui::Ui, app: &App) {
     let p = pal(ui);
     let source = app.info.as_ref().and_then(|i| i.cpu_temp_source);
@@ -110,6 +125,9 @@ pub fn cpu(ui: &mut egui::Ui, app: &App) {
     // A driver heatlog has stopped trusting is worth saying out loud,
     // even though temperatures still work through another source.
     if let Some(reason) = app.info.as_ref().and_then(|i| match &i.avail.pawnio {
+        heatlog::sensors::cpu_temp::PawnIo::Blocked(_) if i.avail.starting == Some("PawnIO") => {
+            None
+        }
         heatlog::sensors::cpu_temp::PawnIo::Blocked(reason) => Some(reason.clone()),
         _ => None,
     }) {
@@ -404,6 +422,19 @@ pub fn temp_setup(ui: &mut egui::Ui, app: &mut App) -> Option<Nav> {
             );
         });
         ui.add_space(8.0);
+    } else if let Some(source) = starting(app) {
+        card(ui, |ui| {
+            starting_line(ui, source);
+            ui.label(
+                RichText::new(
+                    "It is there but has not answered yet, which is normal for a little while \
+                     after Windows starts. heatlog keeps checking and switches to it on its own.",
+                )
+                .weak()
+                .small(),
+            );
+        });
+        ui.add_space(8.0);
     }
 
     card(ui, |ui| {
@@ -426,6 +457,8 @@ pub fn temp_setup(ui: &mut egui::Ui, app: &mut App) -> Option<Nav> {
                 RichText::new(format!("{}  Web server reachable.", icons::CHECK))
                     .color(pal(ui).green),
             );
+        } else if starting(app) == Some("LibreHardwareMonitor") {
+            starting_line(ui, "its web server");
         } else if lhm_running {
             ui.label(
                 RichText::new(format!(
@@ -498,6 +531,8 @@ pub fn temp_setup(ui: &mut egui::Ui, app: &mut App) -> Option<Nav> {
                 RichText::new(format!("{}  Running and sharing sensors.", icons::CHECK))
                     .color(pal(ui).green),
             );
+        } else if starting(app) == Some("HWiNFO") {
+            starting_line(ui, "its shared memory");
         } else if hwinfo_running {
             ui.label(
                 RichText::new(format!(
@@ -633,6 +668,9 @@ fn pawnio_card(ui: &mut egui::Ui, app: &mut App) {
         ui.add_space(4.0);
 
         match &state {
+            PawnIo::Blocked(_) if starting(app) == Some("PawnIO") => {
+                starting_line(ui, "its driver");
+            }
             PawnIo::Ready if in_use => {
                 ui.label(
                     RichText::new(format!("{}  Reading the CPU's own sensor.", icons::CHECK))
@@ -1187,7 +1225,11 @@ fn settings_tab(ui: &mut egui::Ui, app: &mut App, base: &crate::SettingsDraft) -
             card(ui, |ui| {
                 let reading = match app.info.as_ref().and_then(|i| i.cpu_temp_source) {
                     Some(source) => format!("Reading from {source}."),
-                    None => "No source found.".to_string(),
+                    // app.info, not starting(app): app.settings is borrowed.
+                    None => match app.info.as_ref().and_then(|i| i.avail.starting) {
+                        Some(source) => format!("{}.", waiting_for(source)),
+                        None => "No source found.".to_string(),
+                    },
                 };
                 kit::setting_row(
                     ui,

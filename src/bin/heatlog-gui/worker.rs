@@ -129,8 +129,12 @@ fn run(ctx: egui::Context, cmds: Receiver<Cmd>, events: Sender<Event>) {
     let mut safety = heatlog::driver_safety::refresh_in_background(&cfg);
     let mut caps = Capabilities::detect(&cfg);
     let mut sensors = Sensors::init(&cfg, &caps);
-    let info =
-        |sensors: &Sensors, cfg: &Config, caps: &Capabilities, fps_error: &Option<String>| {
+    let mut waiting = cpu_temp::Waiting::default();
+    let info = |sensors: &Sensors,
+                cfg: &Config,
+                caps: &Capabilities,
+                fps_error: &Option<String>,
+                waiting: &mut cpu_temp::Waiting| {
             Event::Ready(Box::new(Info {
                 cpu_name: sensors.cpu_name().to_string(),
                 gpu: sensors.gpu_info().cloned(),
@@ -141,7 +145,7 @@ fn run(ctx: egui::Context, cmds: Receiver<Cmd>, events: Sender<Event>) {
                 fan_source: sensors.fan_source(),
                 games: cfg.games.clone(),
                 interval_secs: cfg.interval_secs.max(1),
-                avail: cpu_temp::availability(cfg, caps),
+                avail: cpu_temp::availability(cfg, caps, waiting),
                 fps: sensors.fps_state(),
                 fps_error: fps_error.clone(),
                 caps: caps.clone(),
@@ -160,7 +164,7 @@ fn run(ctx: egui::Context, cmds: Receiver<Cmd>, events: Sender<Event>) {
     };
     fetch_presentmon(&cfg, &caps);
     let mut fps_error: Option<String> = None;
-    send(info(&sensors, &cfg, &caps, &fps_error));
+    send(info(&sensors, &cfg, &caps, &fps_error, &mut waiting));
 
     let mut auto = false;
     let mut sys = System::new();
@@ -214,7 +218,7 @@ fn run(ctx: egui::Context, cmds: Receiver<Cmd>, events: Sender<Event>) {
                         hinted = false;
                         send(Event::HintResolved);
                     }
-                    send(info(&sensors, &cfg, &caps, &fps_error));
+                    send(info(&sensors, &cfg, &caps, &fps_error, &mut waiting));
                 }
                 Ok(Cmd::CheckDriver) => {
                     safety = heatlog::driver_safety::refresh_in_background(&cfg);
@@ -226,7 +230,7 @@ fn run(ctx: egui::Context, cmds: Receiver<Cmd>, events: Sender<Event>) {
                     cfg.games = games;
                     cfg.interval_secs = interval_secs;
                     sensors.set_games(&cfg.games);
-                    send(info(&sensors, &cfg, &caps, &fps_error));
+                    send(info(&sensors, &cfg, &caps, &fps_error, &mut waiting));
                 }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => return, // UI closed
@@ -331,23 +335,28 @@ fn run(ctx: egui::Context, cmds: Receiver<Cmd>, events: Sender<Event>) {
             caps.presentmon_downloaded |= result.is_ok();
             fps_error = result.err();
             sensors.set_capabilities(&caps);
-            send(info(&sensors, &cfg, &caps, &fps_error));
+            send(info(&sensors, &cfg, &caps, &fps_error, &mut waiting));
         } else if sensors.fps_state() == FpsState::Stopped && tick.is_multiple_of(15) {
             sensors.start_fps();
-            send(info(&sensors, &cfg, &caps, &fps_error));
+            send(info(&sensors, &cfg, &caps, &fps_error, &mut waiting));
         }
 
-        if could_do_better && tick.is_multiple_of(15) {
+        // A source that is still starting is looked at every few seconds,
+        // and the window hears each time, so it moves from "Starting" to
+        // the source or to the real problem without a restart.
+        let starting = waiting.told().is_some();
+        let every = if starting { 3 } else { 15 };
+        if could_do_better && tick.is_multiple_of(every) {
             sensors.reprobe_temp(&cfg);
-            if sensors.cpu_temp_source().is_some() {
-                send(info(&sensors, &cfg, &caps, &fps_error));
+            if sensors.cpu_temp_source().is_some() || starting {
+                send(info(&sensors, &cfg, &caps, &fps_error, &mut waiting));
             }
         } else if tick.is_multiple_of(15) {
             // A limit changed in a tool like Legion Toolkit, mid-run.
             let now = sensors.cpu_throttle();
             if now != throttle {
                 throttle = now;
-                send(info(&sensors, &cfg, &caps, &fps_error));
+                send(info(&sensors, &cfg, &caps, &fps_error, &mut waiting));
             }
         }
     }

@@ -902,11 +902,14 @@ fn sources(ui: &mut Ui, app: &App) -> Option<Nav> {
             ui.add_space(6.0);
             kit::eyebrow(ui, "Sources");
         });
-        match info.cpu_temp_source {
-            Some(source) => {
+        match (info.cpu_temp_source, info.avail.starting) {
+            (Some(source), _) => {
                 kit::chip(ui, p.green, "CPU temperature", source);
             }
-            None => {
+            (None, Some(starting)) => {
+                kit::chip(ui, p.muted, "CPU temperature", &crate::pages::waiting_for(starting));
+            }
+            (None, None) => {
                 if kit::chip(ui, p.muted, "CPU temperature", "not set up")
                     .on_hover_text("Set up a temperature source")
                     .clicked()
