@@ -581,7 +581,10 @@ mod tests {
     #[test]
     fn the_preferred_source_is_named_first() {
         let (mut w, t) = (Waiting::default(), Instant::now());
-        assert_eq!(w.update([false, true, true], t), Some("LibreHardwareMonitor"));
+        assert_eq!(
+            w.update([false, true, true], t),
+            Some("LibreHardwareMonitor")
+        );
         // LibreHardwareMonitor ran out of patience first: HWiNFO, seen
         // later, is still starting.
         w.update([false, true, false], t);

@@ -50,15 +50,10 @@ pub fn start(available: &Available, ctx: &egui::Context) -> Install {
             let _ = tx.send(phase);
             ctx.request_repaint();
         };
-        let result =
-            update::install_in_place(
-                &available,
-                &flag,
-                |progress| match progress {
-                    Progress::Downloading { got, total } => send(Phase::Downloading { got, total }),
-                    Progress::Installing => send(Phase::Installing),
-                },
-            );
+        let result = update::install_in_place(&available, &flag, |progress| match progress {
+            Progress::Downloading { got, total } => send(Phase::Downloading { got, total }),
+            Progress::Installing => send(Phase::Installing),
+        });
         send(match result {
             Ok(()) => Phase::Installed,
             Err(e) => Phase::Failed(format!("{e:#}")),

@@ -135,22 +135,22 @@ fn run(ctx: egui::Context, cmds: Receiver<Cmd>, events: Sender<Event>) {
                 caps: &Capabilities,
                 fps_error: &Option<String>,
                 waiting: &mut cpu_temp::Waiting| {
-            Event::Ready(Box::new(Info {
-                cpu_name: sensors.cpu_name().to_string(),
-                gpu: sensors.gpu_info().cloned(),
-                gpu2: sensors.gpu2_info().cloned(),
-                ram_total_mib: sensors.ram_total_mib(),
-                cpu_temp_source: sensors.cpu_temp_source(),
-                cpu_throttle: sensors.cpu_throttle(),
-                fan_source: sensors.fan_source(),
-                games: cfg.games.clone(),
-                interval_secs: cfg.interval_secs.max(1),
-                avail: cpu_temp::availability(cfg, caps, waiting),
-                fps: sensors.fps_state(),
-                fps_error: fps_error.clone(),
-                caps: caps.clone(),
-            }))
-        };
+        Event::Ready(Box::new(Info {
+            cpu_name: sensors.cpu_name().to_string(),
+            gpu: sensors.gpu_info().cloned(),
+            gpu2: sensors.gpu2_info().cloned(),
+            ram_total_mib: sensors.ram_total_mib(),
+            cpu_temp_source: sensors.cpu_temp_source(),
+            cpu_throttle: sensors.cpu_throttle(),
+            fan_source: sensors.fan_source(),
+            games: cfg.games.clone(),
+            interval_secs: cfg.interval_secs.max(1),
+            avail: cpu_temp::availability(cfg, caps, waiting),
+            fps: sensors.fps_state(),
+            fps_error: fps_error.clone(),
+            caps: caps.clone(),
+        }))
+    };
     // PresentMon is fetched off this thread, and only when it could run:
     // a download that cannot be used would be wasted.
     let (fps_tx, fps_rx) = mpsc::channel();

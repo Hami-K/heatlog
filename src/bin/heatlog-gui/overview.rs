@@ -907,7 +907,12 @@ fn sources(ui: &mut Ui, app: &App) -> Option<Nav> {
                 kit::chip(ui, p.green, "CPU temperature", source);
             }
             (None, Some(starting)) => {
-                kit::chip(ui, p.muted, "CPU temperature", &crate::pages::waiting_for(starting));
+                kit::chip(
+                    ui,
+                    p.muted,
+                    "CPU temperature",
+                    &crate::pages::waiting_for(starting),
+                );
             }
             (None, None) => {
                 if kit::chip(ui, p.muted, "CPU temperature", "not set up")
