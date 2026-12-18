@@ -53,7 +53,6 @@ pub fn start(available: &Available, ctx: &egui::Context) -> Install {
         let result =
             update::install_in_place(
                 &available,
-                update::Role::App,
                 &flag,
                 |progress| match progress {
                     Progress::Downloading { got, total } => send(Phase::Downloading { got, total }),

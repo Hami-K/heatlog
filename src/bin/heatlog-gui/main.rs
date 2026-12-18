@@ -55,6 +55,11 @@ fn window_handle(cc: &eframe::CreationContext<'_>) -> Option<isize> {
 }
 
 fn main() -> Result<(), eframe::Error> {
+    // Run by the uninstaller: put back every Windows setting heatlog
+    // changed, with no window, and report success through the exit code.
+    if std::env::args().any(|a| a == "--undo-tweaks") {
+        std::process::exit(i32::from(heatlog::tweaks::undo_all().is_err()));
+    }
     #[cfg(feature = "shots")]
     shots::from_args();
     // Started by Windows at sign-in: straight to the tray, no window.

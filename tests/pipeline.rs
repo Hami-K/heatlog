@@ -101,8 +101,9 @@ fn whole_report(name: &str, visits: &[patterns::Visit]) -> (String, String) {
         .unwrap();
     }
     writeln!(out, "pattern {pattern:?}\n").unwrap();
-    out.push_str(&report::text(&summary));
-    out.push_str(&report::causes_text(&causes::causes(&s, &summary)));
+    for cause in causes::causes(&s, &summary) {
+        writeln!(out, "cause {}\n  {}", cause.headline, cause.detail).unwrap();
+    }
     let page = html::render(&s, &summary, pattern.as_deref()).unwrap();
     (
         zone_free(&out, &summary.started),
@@ -201,7 +202,6 @@ fn a_nonsense_session_never_crashes_the_reports() {
         let Ok(s) = read else { continue };
         let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             if let Ok(summary) = report::analyze(&s) {
-                let _ = report::text(&summary);
                 let _ = html::render(&s, &summary, None);
                 let found = slowdowns::find(&s, &summary);
                 let _ = causes::causes(&s, &summary);

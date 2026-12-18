@@ -60,8 +60,7 @@ organization".
 Turning a card off puts back exactly what was there before. "Wasn't set"
 counts too: the value is deleted again. **Changes heatlog made** lists every
 change with its date, including the per-game ones from the
-[Library](library.md). **Undo all** puts them all back. From a terminal,
-`heatlog-cli undo --all` does the same. Uninstalling heatlog offers to do it
+[Library](library.md). **Undo all** puts them all back. Uninstalling heatlog offers to do it
 too.
 
 With heatlog running as administrator, you can ask for a **restore point**

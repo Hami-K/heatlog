@@ -29,6 +29,9 @@ jobs:
           }
           $lines | Set-Content -Encoding ascii SHA256SUMS.txt
           Get-Content SHA256SUMS.txt
+      # heatlog-cli.exe is a placeholder, not a command line tool: v0.6.0's
+      # updater only offers a release that has one, and v0.6.0's uninstaller
+      # runs it to put tweaks back. It is not in the installer.
       # Notes are written when the release is created; this only attaches
       # the installer, the programs and their checksums. The app's own
       # download is for the in-app updater, which swaps files by name and

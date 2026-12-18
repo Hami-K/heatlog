@@ -269,12 +269,16 @@ def page(path, title, body, *, section="", desc=""):
 def download_files(r, primary=True):
     setup = asset(r, "heatlog-setup.exe")
     # From v0.6.0 the app comes only with the installer (its heatlog.exe is
-    # for the in-app updater) and the command line is heatlog-cli.exe.
+    # for the in-app updater). v0.6.0's command line was heatlog-cli.exe;
+    # later releases keep only a placeholder of that name for v0.6.0's
+    # updater, which is not offered as a download.
     cli = asset(r, "heatlog-cli.exe")
-    rows = [(a, label) for a, label in ([(cli, "The command line tool")] if cli else [
-        (asset(r, "heatlog-gui.exe"), "The app on its own, no install"),
-        (asset(r, "heatlog.exe"), "The command line tool"),
-    ]) if a]
+    if cli:
+        pairs = [(cli, "The command line tool")] if version(r).startswith("0.6.0") else []
+    else:
+        pairs = [(asset(r, "heatlog-gui.exe"), "The app on its own, no install"),
+                 (asset(r, "heatlog.exe"), "The command line tool")]
+    rows = [(a, label) for a, label in pairs if a]
     sums = asset(r, "SHA256SUMS.txt")
     main = ""
     if setup:

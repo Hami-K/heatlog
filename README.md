@@ -50,8 +50,7 @@ from v0.5.4 can leave the old `heatlog-gui.exe` behind
 Windows SmartScreen may warn that the publisher is unknown, because the
 installer is not code-signed (a certificate costs money this project does not
 have). Choose "More info" then "Run anyway" if you are happy to. The release
-also has portable copies of the app and the command line tool, and
-SHA256SUMS.txt to check any download against:
+also has SHA256SUMS.txt to check any download against:
 
 ```
 (Get-FileHash .\heatlog-setup.exe -Algorithm SHA256).Hash
@@ -128,19 +127,6 @@ CPU temperature and FPS need heatlog to run as administrator; Settings can
 restart it that way, and heatlog never elevates on its own. Everything else
 works without it. See [CPU temperature and fans](docs/cpu-temperature.md)
 for the options.
-
-The same recording and reports are available from the command line,
-`heatlog-cli.exe`:
-
-```
-heatlog-cli snapshot          # read all sensors once and print them
-heatlog-cli record            # record until stopped (q, Esc or Ctrl-C)
-heatlog-cli record --auto     # wait for a configured game, record while it runs
-heatlog-cli list              # show recorded sessions
-heatlog-cli report            # summarise the most recent session
-heatlog-cli report --html --open                # HTML report with charts
-heatlog-cli update            # check GitHub for a newer version
-```
 
 ## Known issues
 

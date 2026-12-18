@@ -40,7 +40,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: |
           New-Item -ItemType Directory -Force target\release | Out-Null
-          "x" | Set-Content target\release\heatlog.exe, target\release\heatlog-cli.exe
+          "x" | Set-Content target\release\heatlog.exe
           $iscc = Get-ChildItem "C:\Program Files*\Inno Setup 6\ISCC.exe" |
             Select-Object -First 1 -ExpandProperty FullName
           & $iscc /O- installer\heatlog.iss

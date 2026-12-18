@@ -13,12 +13,14 @@ const RELEASES: &str = "https://api.github.com/repos/Hami-K/heatlog/releases?per
 /// Downloads are only ever fetched from this project's own release assets.
 const DOWNLOAD_PREFIX: &str = "https://github.com/Hami-K/heatlog/releases/download/";
 const CHECKSUMS: &str = "SHA256SUMS.txt";
-/// heatlog's own programs, as the release publishes them. An update
-/// replaces whichever of these sit next to the running exe - at the same
-/// path and under the same name, because that is what taskbar and Start
-/// menu pins point at.
-const APP_FILES: [&str; 2] = [APP, CLI];
+/// heatlog's program, as the release publishes it. An update replaces the
+/// running exe at the same path and under the same name, because that is
+/// what taskbar and Start menu pins point at.
 const APP: &str = "heatlog.exe";
+/// The command line tool was removed in v0.6.1, but releases still publish
+/// a placeholder under this name: v0.6.0 only offers a release that has it,
+/// and v0.6.0's uninstaller runs it to put tweaks back. Never installed by
+/// this version; only its leftover from a swap is cleaned up.
 const CLI: &str = "heatlog-cli.exe";
 /// The id Inno Setup registers heatlog under, so an in-app update can
 /// correct the version Windows shows in "Installed apps".
@@ -58,13 +60,6 @@ pub struct Available {
     pub notes: String,
     /// The checksum list; without it heatlog refuses to install.
     pub checksums_url: Option<String>,
-}
-
-/// Which of heatlog's programs is updating.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Role {
-    App,
-    Cli,
 }
 
 #[derive(Debug, Clone)]
@@ -119,13 +114,12 @@ fn pick(releases: Vec<GhRelease>, include_prereleases: bool, current: &str) -> O
 }
 
 /// A release is published before the release workflow has built and
-/// attached its files, which takes minutes. Until every program and the
+/// attached its files, which takes minutes. Until the program and the
 /// checksum list are there, there is nothing heatlog could install, so it
 /// is not offered yet.
 fn ready(release: &GhRelease) -> bool {
-    APP_FILES
+    [APP, CHECKSUMS]
         .iter()
-        .chain([&CHECKSUMS])
         .all(|name| release.assets.iter().any(|asset| asset.name == *name))
 }
 
@@ -136,7 +130,7 @@ fn describe(release: GhRelease) -> Available {
         app_files: release
             .assets
             .iter()
-            .filter(|asset| APP_FILES.contains(&asset.name.as_str()))
+            .filter(|asset| asset.name == APP)
             .map(asset_of)
             .collect(),
         checksums_url: release
@@ -174,7 +168,6 @@ pub enum Progress {
 /// fails, the old files are put back, so heatlog always still launches.
 pub fn install_in_place(
     available: &Available,
-    role: Role,
     cancel: &AtomicBool,
     mut progress: impl FnMut(Progress),
 ) -> Result<()> {
@@ -184,7 +177,7 @@ pub fn install_in_place(
         format!("this release publishes no {CHECKSUMS}, so heatlog will not install it")
     })?;
 
-    let plan = plan(available, role, dir, &exe);
+    let plan = plan(available, &exe);
     let wanted: Vec<&Asset> = plan.iter().map(|(_, asset)| *asset).collect();
     ensure!(
         !wanted.is_empty(),
@@ -229,32 +222,14 @@ pub fn install_in_place(
     Ok(())
 }
 
-/// Which download goes where: this program's own build over the running
-/// exe, whatever it is called (a standalone command line that v0.5.4
-/// updated is still named heatlog.exe), and the other program only where
-/// it already sits beside this one under its own name, so a standalone
-/// copy never grows a program it never had.
-fn plan<'a>(
-    available: &'a Available,
-    role: Role,
-    dir: &Path,
-    exe: &Path,
-) -> Vec<(PathBuf, &'a Asset)> {
-    let (own, other) = match role {
-        Role::App => (APP, CLI),
-        Role::Cli => (CLI, APP),
-    };
-    let find = |name: &str| available.app_files.iter().find(|a| a.name == name);
-    let beside = dir.join(other);
-    let other_here = beside.is_file() && !same_dir(&beside, exe);
-    find(own)
+/// Which download goes where: the app over the running exe, whatever it is
+/// called. Nothing else beside it is touched.
+fn plan<'a>(available: &'a Available, exe: &Path) -> Vec<(PathBuf, &'a Asset)> {
+    available
+        .app_files
+        .iter()
+        .filter(|a| a.name == APP)
         .map(|asset| (exe.to_path_buf(), asset))
-        .into_iter()
-        .chain(
-            find(other)
-                .filter(|_| other_here)
-                .map(|asset| (beside.clone(), asset)),
-        )
         .collect()
 }
 
@@ -327,7 +302,7 @@ pub fn clean_old_files() {
         return;
     };
     let Some(dir) = exe.parent() else { return };
-    for name in APP_FILES {
+    for name in [APP, CLI] {
         let _ = std::fs::remove_file(old_path(&dir.join(name)));
     }
     // A portable copy may have any name at all.
@@ -511,7 +486,7 @@ fn is_newer(candidate: &str, current: &str) -> bool {
 mod tests {
     use super::{
         describe, is_newer, notes_between, parse_install_location, pick, plan, replace_files,
-        verify, GhRelease, Role, APP, CLI,
+        verify, GhRelease, APP,
     };
 
     #[test]
@@ -556,39 +531,15 @@ mod tests {
         .unwrap()
     }
 
-    /// Each program replaces itself with its own build, whatever its file
-    /// is called, and the other only where it already sits beside it.
+    /// The app replaces itself, whatever its file is called, and leaves a
+    /// heatlog-cli.exe beside it alone even though the release has one.
     #[test]
-    fn each_program_updates_itself_and_only_what_is_beside_it() {
+    fn only_the_running_app_is_replaced() {
         let available = describe(releases().remove(3));
-        let dir = std::env::temp_dir().join(format!("heatlog-plan-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let names = |p: Vec<(std::path::PathBuf, &super::Asset)>| -> Vec<(String, String)> {
-            p.into_iter()
-                .map(|(path, a)| {
-                    let file = path.file_name().unwrap().to_string_lossy().into_owned();
-                    (file, a.name.clone())
-                })
-                .collect()
-        };
-        let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
-
-        // A standalone command line updated by v0.5.4 is still called
-        // heatlog.exe: it must get the command line, not the app.
-        let app = dir.join(APP);
-        std::fs::write(&app, b"").unwrap();
-        assert_eq!(
-            names(plan(&available, Role::Cli, &dir, &app)),
-            [pair(APP, CLI)]
-        );
-
-        // Installed: both programs, each under its own name.
-        std::fs::write(dir.join(CLI), b"").unwrap();
-        assert_eq!(
-            names(plan(&available, Role::App, &dir, &app)),
-            [pair(APP, APP), pair(CLI, CLI)]
-        );
-        std::fs::remove_dir_all(&dir).ok();
+        let exe = std::path::Path::new(r"C:\x\heatlog-gui.exe");
+        let plan = plan(&available, exe);
+        assert_eq!(plan.len(), 1);
+        assert_eq!((plan[0].0.as_path(), plan[0].1.name.as_str()), (exe, APP));
     }
 
     #[test]

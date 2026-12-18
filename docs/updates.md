@@ -35,11 +35,17 @@ update prompt. v0.5.4's in-app update runs the same installer silently,
 but on a test PC it left the old `heatlog-gui.exe` behind next to the
 new one. The installer run by hand removes `heatlog-gui.exe`, points
 taskbar pins and shortcuts at `heatlog.exe`, and keeps your recordings
-and settings; "Start with Windows" follows on heatlog's first start. A standalone command line updates itself in place,
-keeping its own name. A standalone copy of the app (not installed with
+and settings; "Start with Windows" follows on heatlog's first start. A standalone copy of the app (not installed with
 `heatlog-setup.exe`) cannot update itself to v0.6.0, because v0.6.0 comes
 only with the installer; the update dialog says so. From v0.6.0 on,
 updates swap files by name again.
+
+v0.6.1 removed the command line tool. Releases still carry a small
+`heatlog-cli.exe`, because v0.6.0 only offers an update whose release has
+one, and v0.6.0's uninstaller runs it to put back Windows settings heatlog
+changed. It does nothing else. The installer from v0.6.1 on removes an
+older `heatlog-cli.exe` and no longer installs one. An in-app update leaves
+it in place, so the uninstaller you already have keeps working.
 
 Besides these requests, heatlog contacts GitHub only to download PresentMon
 for FPS and to check PawnIO's driver (see

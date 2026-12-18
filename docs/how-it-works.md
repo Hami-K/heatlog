@@ -40,8 +40,9 @@ cd heatlog
 cargo build --release
 ```
 
-The binaries are `target\release\heatlog.exe` (the app) and
-`target\release\heatlog-cli.exe` (the command line). Building the installer additionally needs
+The app is `target\release\heatlog.exe`. `heatlog-cli.exe` beside it is
+not a command line tool (that was removed in v0.6.1) but a placeholder that
+v0.6.0's updater and uninstaller need. Building the installer additionally needs
 [Inno Setup 6](https://jrsoftware.org/isinfo.php):
 
 ```
