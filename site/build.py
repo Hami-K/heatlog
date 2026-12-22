@@ -30,7 +30,7 @@ BASE = "/heatlog/"
 
 DOC_GROUPS = [
     ("Sensors", ["graphics-cards", "cpu-temperature", "driver-safety"]),
-    ("Using heatlog", ["library", "optimise", "causes-and-privacy", "configuration", "updates"]),
+    ("Using heatlog", ["library", "optimise", "causes-and-privacy", "configuration", "updates", "roadmap"]),
     ("Under the hood", ["security", "overhead", "how-it-works"]),
 ]
 # Kept out of git (.git/info/exclude), so never published.
@@ -46,6 +46,7 @@ DOC_SUMMARIES = {
     "causes-and-privacy": "How reports explain a slowdown, and what they note about other programs.",
     "configuration": "Where settings and recordings are kept, and what each setting does.",
     "updates": "How heatlog finds, checks and installs a new release.",
+    "roadmap": "Ideas for later versions, none of them promised yet.",
     "security": "What heatlog reads, downloads and starts, and how each is kept safe.",
     "overhead": "How much processor, memory and disk heatlog itself uses.",
     "how-it-works": "Where each reading comes from, and how to build heatlog yourself.",
