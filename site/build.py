@@ -268,6 +268,13 @@ def page(path, title, body, *, section="", desc=""):
 
 
 def download_files(r, primary=True):
+    """primary: r is the current full release, so its links ask GitHub for
+    the latest full release by name. They then fetch a new release the moment
+    it is published, before this site is rebuilt. GitHub's latest is never a
+    pre-release."""
+    def link(a):
+        return f"{GH}/releases/latest/download/{a['name']}" if primary else a["browser_download_url"]
+
     setup = asset(r, "heatlog-setup.exe")
     # From v0.6.0 the app comes only with the installer (its heatlog.exe is
     # for the in-app updater). v0.6.0's command line was heatlog-cli.exe;
@@ -284,17 +291,17 @@ def download_files(r, primary=True):
     main = ""
     if setup:
         main = f"""<div class="dl-main">
-  <a class="btn btn-primary btn-lg" href="{esc(setup['browser_download_url'])}">{icon("download", 18)}Download heatlog-setup.exe</a>
+  <a class="btn btn-primary btn-lg" href="{esc(link(setup))}">{icon("download", 18)}Download heatlog-setup.exe</a>
   <p class="meta">{ro("v" + version(r))} {ro(mb(setup['size']))} {ro(date(r))}</p>
   <p class="note">{SMARTSCREEN}</p>
 </div>"""
     others = "".join(
-        f'<li><a href="{esc(a["browser_download_url"])}">{esc(a["name"])}</a>'
+        f'<li><a href="{esc(link(a))}">{esc(a["name"])}</a>'
         f'<span class="what">{label}</span>{ro(mb(a["size"]))}</li>' for a, label in rows)
     hashes = "".join(
         f'<tr><th scope="row">{esc(a["name"])}</th><td><code class="hash">{esc(a["digest"].split(":", 1)[1])}</code></td></tr>'
         for a in r["assets"] if a.get("digest", "").startswith("sha256:") and a["name"] != "SHA256SUMS.txt")
-    sums_link = f'<a href="{esc(sums["browser_download_url"])}">SHA256SUMS.txt</a>' if sums else "SHA256SUMS.txt"
+    sums_link = f'<a href="{esc(link(sums))}">SHA256SUMS.txt</a>' if sums else "SHA256SUMS.txt"
     return f"""{main}
 <section class="block">
   <h2>Portable copies</h2>
@@ -338,7 +345,7 @@ def build_download(stable, beta):
     if beta and beta["published_at"] > stable["published_at"]:
         body = f"""<p class="warn">Pre-releases are published for early testing and have had less use than
 a full release. For everyday use, take <a href="{BASE}download/">{ro("v" + version(stable))}</a>.</p>
-{download_files(beta)}
+{download_files(beta, primary=False)}
 <section class="block"><h2>What changed</h2><div class="prose">{release_notes(beta['body'])}</div></section>"""
     else:
         newest = f' The newest one, {ro("v" + version(beta))}, came before it.' if beta else ""
