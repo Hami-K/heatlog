@@ -24,10 +24,12 @@ pub struct Facts {
     cpu: Option<(f64, f64)>,
     gpu: Option<(f64, f64)>,
     verdict: (&'static str, String),
+    /// Time slowed down, peak GPU power (W), peak memory (GB).
+    more: [(&'static str, String, &'static str); 3],
     hardware: String,
 }
 
-pub fn facts(s: &Summary, verdict_class: &'static str, headline: &str) -> Facts {
+pub fn facts(s: &Summary, verdict_class: &'static str, headline: &str, slowed_secs: u64) -> Facts {
     let temps = |t: Option<&heatlog::report::Series>| t.map(|t| (t.peak, t.avg));
     let mut hardware = vec![s.cpu_name.clone()];
     hardware.extend(s.gpu_name.clone());
@@ -46,6 +48,29 @@ pub fn facts(s: &Summary, verdict_class: &'static str, headline: &str) -> Facts 
         cpu: temps(s.cpu_temp.as_ref()),
         gpu: temps(s.gpu.as_ref().and_then(|g| g.temp_c.as_ref())),
         verdict: (verdict_class, headline.to_string()),
+        more: [
+            (
+                "Slowed down",
+                match slowed_secs {
+                    0 => "none".to_string(),
+                    secs => heatlog::report::fmt_time(secs),
+                },
+                "",
+            ),
+            (
+                "Peak GPU power",
+                s.gpu
+                    .as_ref()
+                    .and_then(|g| g.power_w.as_ref())
+                    .map_or("–".to_string(), |w| format!("{:.0}", w.peak)),
+                "W",
+            ),
+            (
+                "Peak memory",
+                format!("{:.1}", s.ram_peak_mib as f64 / 1024.0),
+                "GB",
+            ),
+        ],
         hardware: hardware.join("  ·  "),
     }
 }
@@ -118,7 +143,9 @@ pub fn show(ctx: &egui::Context, share: &mut Share) -> Shown {
             }
             ui.painter()
                 .rect_filled(screen, 0.0, Color32::from_black_alpha(200));
-            let size = CARD + egui::vec2(0.0, 60.0);
+            // Centred by last frame's height, and never off the top or bottom.
+            let height = share.card.height().max(CARD.y) + 70.0;
+            let size = egui::vec2(CARD.x, height.min(screen.height() - 16.0));
             let at = Rect::from_center_size(screen.center(), size);
             ui.allocate_new_ui(egui::UiBuilder::new().max_rect(at), |ui| {
                 share.card = card_ui(ui, &share.facts);
@@ -167,10 +194,10 @@ fn card_ui(ui: &mut Ui, f: &Facts) -> Rect {
         .fill(p.card)
         .stroke(Stroke::new(1.0_f32, p.border))
         .rounding(theme::CARD_ROUNDING)
-        .inner_margin(egui::Margin::same(28.0))
+        .inner_margin(egui::Margin::same(24.0))
         .show(ui, |ui| {
-            ui.set_min_size(CARD - egui::vec2(56.0, 56.0));
-            ui.set_max_width(CARD.x - 56.0);
+            ui.set_min_size(egui::vec2(CARD.x - 48.0, 0.0));
+            ui.set_max_width(CARD.x - 48.0);
             ui.horizontal(|ui| {
                 kit::monogram(ui, &f.title, 44.0);
                 ui.add_space(6.0);
@@ -192,7 +219,7 @@ fn card_ui(ui: &mut Ui, f: &Facts) -> Rect {
                     ui.label(RichText::new(icons::FIRE).size(19.0).color(p.accent));
                 });
             });
-            ui.add_space(12.0);
+            ui.add_space(8.0);
             let (class, headline) = &f.verdict;
             if !headline.is_empty() {
                 ui.add(
@@ -203,7 +230,7 @@ fn card_ui(ui: &mut Ui, f: &Facts) -> Rect {
                     )
                     .wrap(),
                 );
-                ui.add_space(14.0);
+                ui.add_space(10.0);
             }
             let fps = |i: usize| match f.fps {
                 Some((avg, low, stutters)) => [
@@ -222,10 +249,10 @@ fn card_ui(ui: &mut Ui, f: &Facts) -> Rect {
             ui.columns(3, |cols| {
                 for (col, (label, value, unit)) in cols.iter_mut().zip(columns) {
                     kit::eyebrow(col, label);
-                    kit::value(col, &value, unit, 32.0);
+                    kit::value(col, &value, unit, 30.0);
                 }
             });
-            ui.add_space(18.0);
+            ui.add_space(12.0);
             ui.spacing_mut().item_spacing.x = 40.0;
             ui.columns(2, |cols| {
                 for (col, (label, temps)) in cols.iter_mut().zip([("CPU", f.cpu), ("GPU", f.gpu)]) {
@@ -234,19 +261,27 @@ fn card_ui(ui: &mut Ui, f: &Facts) -> Rect {
                     match temps {
                         Some((peak, avg)) => {
                             col.horizontal(|ui| {
-                                kit::value(ui, &format!("{peak:.0}"), "°C", 32.0);
+                                kit::value(ui, &format!("{peak:.0}"), "°C", 30.0);
                                 ui.label(kit::muted(ui, format!("average {avg:.0} °C")));
                             });
                             kit::heat_bar(col, Some(peak));
                         }
                         None => {
-                            kit::value(col, "–", "", 32.0);
+                            kit::value(col, "–", "", 30.0);
                             kit::heat_bar(col, None);
                         }
                     }
                 }
             });
-            ui.add_space(12.0);
+            ui.add_space(8.0);
+            ui.columns(3, |cols| {
+                for (col, (label, value, unit)) in cols.iter_mut().zip(&f.more) {
+                    kit::eyebrow(col, label);
+                    let unit = if value == "–" { "" } else { unit };
+                    kit::value(col, value, unit, 22.0);
+                }
+            });
+            ui.add_space(8.0);
             kit::clipped(ui, kit::muted(ui, &f.hardware));
         })
         .response

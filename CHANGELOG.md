@@ -13,7 +13,8 @@
   did, it says so. The numbers follow, beside the half minute before.
 - Share card: a picture of one recording, styled like the Overview, with
   the game, date and length, average FPS, 1% low and stutters, peak and
-  average CPU and GPU temperatures, the verdict, and the CPU, GPU and
+  average CPU and GPU temperatures, how long the PC slowed itself down,
+  peak GPU power and memory use, the verdict, and the CPU, GPU and
   memory size. Save it as a PNG or copy it. It follows the light or dark
   theme and never shows your user name, PC name or folders.
 - More games in the Library have a picture. When the game's program is not

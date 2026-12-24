@@ -731,7 +731,13 @@ fn timeline(ui: &mut Ui, loaded: &mut Loaded) {
 
 /// Opens the share card for this recording.
 pub fn open_share(loaded: &mut Loaded) {
-    let facts = crate::share::facts(&loaded.summary, loaded.verdict_class, &loaded.headline);
+    let slowed = loaded.slowdowns.iter().map(|d| d.seconds).sum();
+    let facts = crate::share::facts(
+        &loaded.summary,
+        loaded.verdict_class,
+        &loaded.headline,
+        slowed,
+    );
     loaded.share = Some(crate::share::Share::new(facts));
 }
 
