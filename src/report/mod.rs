@@ -62,24 +62,39 @@ pub struct FpsSummary {
     pub stutters: u64,
 }
 
-fn analyze_fps(samples: &[Sample], away: &[bool]) -> Option<FpsSummary> {
+/// The game's frames: the program that presented in the most in-game
+/// seconds, and the indexes of those seconds. A launcher or the desktop
+/// before the game started would otherwise pull the figures around.
+pub(crate) fn game_frames<'a>(
+    samples: &'a [Sample],
+    away: &[bool],
+) -> Option<(&'a str, Vec<usize>)> {
     let in_game = || {
         samples
             .iter()
+            .enumerate()
             .zip(away)
             .filter(|(_, away)| !**away)
-            .filter_map(|(s, _)| s.fps.as_ref())
+            .filter_map(|((i, s), _)| s.fps.as_ref().map(|f| (i, f)))
     };
     let mut counts: std::collections::BTreeMap<&str, usize> = Default::default();
-    for fps in in_game() {
+    for (_, fps) in in_game() {
         *counts.entry(fps.app.as_str()).or_default() += 1;
     }
     let app = counts.into_iter().max_by_key(|(_, n)| *n)?.0;
-    // Only that program's frames: a launcher or the desktop before the
-    // game started would otherwise pull the figures around.
+    let seconds = in_game()
+        .filter(|(_, f)| f.app == app)
+        .map(|(i, _)| i)
+        .collect();
+    Some((app, seconds))
+}
+
+fn analyze_fps(samples: &[Sample], away: &[bool]) -> Option<FpsSummary> {
+    let (app, seconds) = game_frames(samples, away)?;
     let stats = crate::sensors::presentmon::stats(
-        in_game()
-            .filter(|f| f.app == app)
+        seconds
+            .iter()
+            .filter_map(|&i| samples[i].fps.as_ref())
             .map(|f| f.frame_hist.as_slice()),
     )?;
     Some(FpsSummary {

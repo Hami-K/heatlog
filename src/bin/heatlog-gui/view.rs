@@ -121,6 +121,9 @@ pub struct Loaded {
     /// far.
     open: Option<usize>,
     moment: Option<slowdowns::Moment>,
+    /// The second picked on the FPS or frame time chart, and what the
+    /// recording holds for it.
+    detective: Option<slowdowns::FrameDrop>,
     confirm_delete: bool,
     /// What keeps happening in this game across recordings, if anything.
     pub pattern: Option<String>,
@@ -185,6 +188,7 @@ pub fn load_session(path: &Path) -> anyhow::Result<Loaded> {
         slowdowns,
         open: None,
         moment: None,
+        detective: None,
         confirm_delete: false,
         pattern: None,
         offer_game: false,
@@ -575,6 +579,8 @@ fn timeline(ui: &mut Ui, loaded: &mut Loaded) {
         .map(|d| (d.start_secs as f64, d.end_secs as f64, kind(d, p).0))
         .collect();
     let mut clicked = None;
+    let mut picked_at = None;
+    let mut close_detective = false;
     kit::card(ui, |ui| {
         let title = tabs
             .iter()
@@ -643,7 +649,7 @@ fn timeline(ui: &mut Ui, loaded: &mut Loaded) {
                 fill: 0.22,
                 phrase: &phrase,
             }];
-            if let Some(n) = chart::show(
+            match chart::show(
                 ui,
                 &Chart {
                     height: 280.0,
@@ -672,14 +678,94 @@ fn timeline(ui: &mut Ui, loaded: &mut Loaded) {
                     when: &when,
                 },
             ) {
-                clicked = Some(n - 1);
+                Some(chart::Click::Marker(n)) => clicked = Some(n - 1),
+                Some(chart::Click::At(x)) if frames_tab(chart_view.tab) => picked_at = Some(x),
+                _ => {}
             }
             ui.add(egui::Label::new(kit::muted(ui, &chart_view.explain)).wrap());
+        }
+        if frames_tab(loaded.tab) {
+            match &loaded.detective {
+                Some(drop) => close_detective = detective_ui(ui, drop),
+                None => {
+                    ui.add(
+                        egui::Label::new(kit::muted(
+                            ui,
+                            "Click a dip or a spike to see what the recording holds for that second.",
+                        ))
+                        .wrap(),
+                    );
+                }
+            }
         }
     });
     if let Some(i) = clicked {
         open_slowdown(loaded, i);
     }
+    if close_detective {
+        loaded.detective = None;
+    }
+    if let Some(x) = picked_at {
+        detect(loaded, x.max(0.0).round() as u64);
+    }
+}
+
+/// Opens the frame-drop detective at one second of the session.
+pub fn detect(loaded: &mut Loaded, at_secs: u64) {
+    loaded.detective = slowdowns::frame_drop(&loaded.session, &loaded.slowdowns, at_secs);
+}
+
+/// The charts drawn from the game's frames, where a click opens the
+/// frame-drop detective.
+fn frames_tab(tab: Tab) -> bool {
+    matches!(tab, Tab::Fps | Tab::FrameTime)
+}
+
+/// The frame-drop detective for one second: the plain line first, then
+/// the numbers it rests on. Returns true when closed.
+fn detective_ui(ui: &mut Ui, drop: &slowdowns::FrameDrop) -> bool {
+    let p = pal(ui);
+    let mut close = false;
+    ui.add_space(GAP);
+    ui.separator();
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        kit::eyebrow(ui, &format!("At {}", fmt_time(drop.at_secs)));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            close = kit::quiet_button(ui, "Close").clicked();
+        });
+    });
+    ui.add(
+        egui::Label::new(
+            RichText::new(&drop.summary)
+                .font(font::body(15.0))
+                .color(p.text),
+        )
+        .wrap(),
+    );
+    ui.add_space(8.0);
+    egui::Grid::new("frame drop")
+        .num_columns(2)
+        .spacing(egui::vec2(28.0, 6.0))
+        .show(ui, |ui| {
+            let mono = |text: String| RichText::new(text).font(font::mono(13.0));
+            if let Some((usual, now)) = drop.fps {
+                ui.label("FPS");
+                ui.label(mono(format!("{usual:.0} before → {now:.0}")));
+                ui.end_row();
+            }
+            ui.label("Stutters this second");
+            ui.label(mono(drop.stutters.to_string()));
+            ui.end_row();
+            if let Some(ms) = drop.slowest_ms {
+                ui.label("Slowest frame");
+                ui.label(mono(format!("{ms:.1} ms")));
+                ui.end_row();
+            }
+        });
+    ui.add_space(8.0);
+    moment_ui(ui, &drop.moment, "frame drop moment");
+    close
 }
 
 fn open_slowdown(loaded: &mut Loaded, i: usize) {
@@ -878,7 +964,7 @@ fn slowdown_body(ui: &mut Ui, loaded: &Loaded, i: usize) {
             ),
         );
         ui.add_space(4.0);
-        moment_ui(ui, moment);
+        moment_ui(ui, moment, "moment");
     }
 }
 
@@ -998,8 +1084,8 @@ fn breakdown(slow: &slowdowns::Slowdown) -> Vec<(&'static str, String)> {
 
 /// The moment itself, each reading beside what it was half a minute
 /// earlier, so a change is visible rather than inferred.
-fn moment_ui(ui: &mut Ui, moment: &slowdowns::Moment) {
-    egui::Grid::new("moment")
+fn moment_ui(ui: &mut Ui, moment: &slowdowns::Moment, id: &str) {
+    egui::Grid::new(id)
         .striped(true)
         .num_columns(3)
         .spacing(egui::vec2(28.0, 6.0))

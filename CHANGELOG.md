@@ -6,6 +6,11 @@
 - A Frame time chart on the session page and in Compare: the slowest frame
   in each second, so stutters show as spikes. Hover the Stutters card for the
   rule in plain words. Recordings without frame times say "not recorded".
+- Frame-drop detective: click a dip on the FPS chart or a spike on the Frame
+  time chart to see that second. One plain line says what was measured: how
+  far FPS fell, any stutters, whether a slowdown was under way, and which
+  readings or programs changed a lot in the half minute before. If nothing
+  did, it says so. The numbers follow, beside the half minute before.
 
 ### Changed
 - A stutter is now a frame at least 2.5 times as long as the usual frame time

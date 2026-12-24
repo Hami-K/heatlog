@@ -42,8 +42,16 @@ pub struct Chart<'a> {
     pub when: &'a dyn Fn(f64) -> String,
 }
 
-/// Draws the chart; returns the number of a band marker that was clicked.
-pub fn show(ui: &mut Ui, chart: &Chart) -> Option<usize> {
+/// What a click on the chart picked.
+pub enum Click {
+    /// A band's numbered marker.
+    Marker(usize),
+    /// The reading nearest the pointer, by its x.
+    At(f64),
+}
+
+/// Draws the chart; returns what was clicked, if anything.
+pub fn show(ui: &mut Ui, chart: &Chart) -> Option<Click> {
     let p = pal(ui);
     let width = ui.available_width();
     let (outer, response) = ui.allocate_exact_size(egui::vec2(width, chart.height), Sense::click());
@@ -159,7 +167,7 @@ pub fn show(ui: &mut Ui, chart: &Chart) -> Option<usize> {
             egui::Color32::WHITE,
         );
         if hovered && response.clicked() {
-            clicked = Some(*n);
+            clicked = Some(Click::Marker(*n));
         }
     }
 
@@ -185,6 +193,9 @@ pub fn show(ui: &mut Ui, chart: &Chart) -> Option<usize> {
             );
             let text = format!("{}  ·  {}", (chart.when)(data_x), parts.join("  ·  "));
             kit::readout(&painter, plot, egui::pos2(gx, ptr.y), &text, p);
+            if response.clicked() && clicked.is_none() {
+                clicked = Some(Click::At(data_x));
+            }
         }
     }
     clicked

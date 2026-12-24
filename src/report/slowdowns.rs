@@ -334,6 +334,221 @@ pub fn moment(session: &Session, at_secs: u64, lookback: u64) -> Option<Moment> 
     })
 }
 
+/// What the recording holds for one second the player picked on the FPS
+/// or frame time chart: a dip or a stutter.
+#[derive(Debug, Clone)]
+pub struct FrameDrop {
+    pub at_secs: u64,
+    /// What the readings show, in plain words. Only what was measured:
+    /// never a guessed cause.
+    pub summary: String,
+    /// The game's FPS: usual (the median of the half minute before), and
+    /// at this second.
+    pub fps: Option<(f64, f64)>,
+    /// Stutters in this second, by the same rule as the session's count.
+    pub stutters: u64,
+    pub slowest_ms: Option<f64>,
+    pub moment: Moment,
+}
+
+/// The frame-drop detective: the dip or stutter at `at_secs`, what else
+/// changed in the half minute before it, and whether a slowdown was
+/// under way. None when the recording has no frames at that second.
+pub fn frame_drop(session: &Session, slowdowns: &[Slowdown], at_secs: u64) -> Option<FrameDrop> {
+    let samples = &session.samples;
+    let t0 = samples.first()?.t_ms;
+    let secs = |s: &Sample| ((s.t_ms - t0).max(0) / 1000) as u64;
+    let away = super::away_flags(session);
+    let (app, seconds) = super::game_frames(samples, &away)?;
+    // The game's second nearest the click.
+    let pos = seconds
+        .iter()
+        .enumerate()
+        .min_by_key(|(_, &i)| secs(&samples[i]).abs_diff(at_secs))?
+        .0;
+    let now = &samples[seconds[pos]];
+    let at_secs = secs(now);
+    let frames = now.fps.as_ref()?;
+    let hists: Vec<&[(u16, u32)]> = seconds
+        .iter()
+        .filter_map(|&i| samples[i].fps.as_ref())
+        .map(|f| f.frame_hist.as_slice())
+        .collect();
+    let stutters = crate::sensors::presentmon::stutters_each_second(&hists)[pos];
+    let slowest_ms = frames
+        .frame_hist
+        .iter()
+        .map(|(b, _)| f64::from(*b) / 2.0)
+        .reduce(f64::max);
+
+    let mut earlier: Vec<f64> = seconds
+        .iter()
+        .map(|&i| &samples[i])
+        .filter(|s| secs(s) < at_secs && secs(s) + LOOKBACK_SECS >= at_secs)
+        .filter_map(|s| s.fps.as_ref().map(|f| f64::from(f.fps)))
+        .collect();
+    earlier.sort_by(f64::total_cmp);
+    let fps = earlier
+        .get(earlier.len() / 2)
+        .map(|usual| (*usual, f64::from(frames.fps)));
+
+    let moment = moment(session, at_secs, LOOKBACK_SECS)?;
+    let before = samples
+        .iter()
+        .min_by_key(|s| secs(s).abs_diff(moment.before_secs))?;
+    let game = session.meta.game.as_deref().unwrap_or(app);
+    let slowdown = slowdowns
+        .iter()
+        .position(|d| (d.start_secs..d.end_secs).contains(&at_secs))
+        .map(|n| (n + 1, slowdowns[n].source));
+    let summary = drop_summary(
+        fps,
+        stutters,
+        slowest_ms,
+        slowdown,
+        &changes(before, now, game, app),
+    );
+    Some(FrameDrop {
+        at_secs,
+        summary,
+        fps,
+        stutters,
+        slowest_ms,
+        moment,
+    })
+}
+
+/// The detective's line: the drop first, then what changed with it.
+fn drop_summary(
+    fps: Option<(f64, f64)>,
+    stutters: u64,
+    slowest_ms: Option<f64>,
+    slowdown: Option<(usize, Source)>,
+    changes: &[String],
+) -> String {
+    let fell = fps.filter(|(usual, now)| *now < usual * 0.9);
+    let stutter_words = match (stutters, slowest_ms) {
+        (0, _) => None,
+        (n, Some(ms)) => Some(format!(
+            "{n} stutter{}, the slowest frame taking {ms:.0} ms",
+            if n == 1 { "" } else { "s" }
+        )),
+        (n, None) => Some(format!("{n} stutter{}", if n == 1 { "" } else { "s" })),
+    };
+    let mut line = match (fell, stutter_words) {
+        (Some((usual, now)), Some(st)) => {
+            format!("FPS fell from about {usual:.0} to {now:.0}, with {st}.")
+        }
+        (Some((usual, now)), None) => format!("FPS fell from about {usual:.0} to {now:.0}."),
+        (None, Some(st)) => format!("{}.", capitalise(&st)),
+        (None, None) => match fps {
+            Some((usual, now)) if now > usual * 1.1 => {
+                format!("FPS rose from about {usual:.0} to {now:.0}, with no stutters.")
+            }
+            Some((usual, now)) => {
+                format!("FPS was {now:.0}, close to the {usual:.0} before it, with no stutters.")
+            }
+            None => "No stutters in this second.".to_string(),
+        },
+    };
+    if let Some((n, source)) = slowdown {
+        line.push_str(&format!(
+            " It falls inside slowdown {n}, while {}.",
+            match source {
+                Source::Gpu => "the graphics driver reported the GPU slowing down",
+                Source::CpuEstimated => "the CPU ran below its usual speed",
+            }
+        ));
+    }
+    match changes {
+        [] if slowdown.is_none() => {
+            line.push_str(" Nothing else in the recording changed much in the half minute before.")
+        }
+        [] => {}
+        [one] => line.push_str(&format!(" In the half minute before, {one}.")),
+        [rest @ .., last] => line.push_str(&format!(
+            " In the half minute before, {} and {last}.",
+            rest.join(", ")
+        )),
+    }
+    line
+}
+
+fn capitalise(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or(String::new(), |c| {
+        c.to_uppercase().collect::<String>() + chars.as_str()
+    })
+}
+
+/// Readings that moved a lot between two samples, in words. Small moves
+/// are left out: a line that lists everything says nothing.
+fn changes(before: &Sample, now: &Sample, game: &str, app: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let moved = |label: &str, a: Option<f64>, b: Option<f64>, min: f64, unit: &str| {
+        let (a, b) = (a?, b?);
+        let verb = if b > a { "rose" } else { "fell" };
+        ((b - a).abs() >= min).then(|| format!("{label} {verb} from {a:.0}{unit} to {b:.0}{unit}"))
+    };
+    let gpu = |s: &Sample, f: &dyn Fn(&crate::session::GpuSample) -> Option<f64>| {
+        s.gpu.as_ref().and_then(f)
+    };
+    let gpu_use = |g: &crate::session::GpuSample| Some(f64::from(g.util_pct));
+    let gpu_temp = |g: &crate::session::GpuSample| g.temp_c.map(f64::from);
+    let gpu_clock = |g: &crate::session::GpuSample| g.core_mhz.map(f64::from);
+    let clock_min = gpu(before, &gpu_clock).map_or(f64::MAX, |mhz| mhz * 0.15);
+    out.extend(moved(
+        "GPU usage",
+        gpu(before, &gpu_use),
+        gpu(now, &gpu_use),
+        20.0,
+        "%",
+    ));
+    out.extend(moved(
+        "CPU usage",
+        Some(f64::from(before.cpu.usage_pct)),
+        Some(f64::from(now.cpu.usage_pct)),
+        20.0,
+        "%",
+    ));
+    out.extend(moved(
+        "GPU clock",
+        gpu(before, &gpu_clock),
+        gpu(now, &gpu_clock),
+        clock_min,
+        " MHz",
+    ));
+    out.extend(moved(
+        "GPU temperature",
+        gpu(before, &gpu_temp),
+        gpu(now, &gpu_temp),
+        5.0,
+        " °C",
+    ));
+    out.extend(moved(
+        "CPU temperature",
+        before.cpu_temp_c.map(f64::from),
+        now.cpu_temp_c.map(f64::from),
+        5.0,
+        " °C",
+    ));
+    let on_battery = |s: &Sample| s.power.as_ref().map(|p| p.on_battery);
+    if on_battery(before) == Some(false) && on_battery(now) == Some(true) {
+        out.push("the laptop went on battery".to_string());
+    }
+    for proc in &now.top_procs {
+        let was = share(before, &proc.name);
+        let ours = proc.name.eq_ignore_ascii_case(game) || proc.name.eq_ignore_ascii_case(app);
+        if !ours && proc.cpu_pct - was >= 10.0 {
+            out.push(format!(
+                "{} went from {was:.0}% to {:.0}% of the CPU",
+                proc.name, proc.cpu_pct
+            ));
+        }
+    }
+    out
+}
+
 fn source_name(power: &crate::session::PowerSample) -> String {
     match power.on_battery {
         true => "battery".to_string(),
@@ -502,6 +717,83 @@ mod tests {
             .expect("the update job");
         assert_eq!(update.before_pct, 0.0);
         assert_eq!(update.now_pct, 22.0);
+    }
+
+    /// The test session with the game at 144 fps, 70 while throttled.
+    fn with_frames() -> Session {
+        let mut session = session();
+        for (i, sample) in session.samples.iter_mut().enumerate() {
+            let fps = if (20..30).contains(&i) { 70.0 } else { 144.0 };
+            sample.fps = Some(crate::session::FpsSample {
+                app: "Game.exe".into(),
+                fps,
+                frame_hist: vec![((2000.0 / fps).round() as u16, fps as u32)],
+            });
+        }
+        session
+    }
+
+    #[test]
+    fn the_detective_says_so_when_nothing_stands_out() {
+        let session = with_frames();
+        let drop = frame_drop(&session, &[], 10).expect("frames at 0:10");
+        assert_eq!(drop.fps, Some((144.0, 144.0)));
+        assert_eq!(drop.stutters, 0);
+        assert_eq!(
+            drop.summary,
+            "FPS was 144, close to the 144 before it, with no stutters. \
+             Nothing else in the recording changed much in the half minute before."
+        );
+    }
+
+    #[test]
+    fn the_detective_counts_a_stutter_by_the_session_rule() {
+        let mut session = with_frames();
+        // One 50 ms frame among 7 ms ones.
+        session.samples[10]
+            .fps
+            .as_mut()
+            .unwrap()
+            .frame_hist
+            .push((100, 1));
+        let drop = frame_drop(&session, &[], 10).unwrap();
+        assert_eq!((drop.stutters, drop.slowest_ms), (1, Some(50.0)));
+        assert!(
+            drop.summary
+                .starts_with("1 stutter, the slowest frame taking 50 ms. Nothing else"),
+            "{}",
+            drop.summary
+        );
+    }
+
+    #[test]
+    fn the_detective_lists_what_was_measured_with_a_dip() {
+        let session = with_frames();
+        let summary = report::analyze(&session).unwrap();
+        let found = find(&session, &summary);
+        let drop = frame_drop(&session, &found, 25).unwrap();
+        assert_eq!(drop.fps, Some((144.0, 70.0)));
+        assert_eq!(
+            drop.summary,
+            "FPS fell from about 144 to 70. It falls inside slowdown 1, while the graphics \
+             driver reported the GPU slowing down. In the half minute before, GPU clock fell \
+             from 2400 MHz to 1800 MHz, GPU temperature rose from 60 °C to 70 °C and \
+             TiWorker.exe went from 0% to 22% of the CPU."
+        );
+    }
+
+    #[test]
+    fn the_detective_says_when_fps_rose_rather_than_fell() {
+        let line = drop_summary(Some((141.0, 190.0)), 0, Some(6.5), None, &[]);
+        assert!(
+            line.starts_with("FPS rose from about 141 to 190, with no stutters."),
+            "{line}"
+        );
+    }
+
+    #[test]
+    fn the_detective_needs_recorded_frames() {
+        assert!(frame_drop(&session(), &[], 10).is_none());
     }
 
     #[test]

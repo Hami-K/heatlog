@@ -20,6 +20,9 @@ enum Go {
     Page(Page),
     Open(&'static str),
     Compare(&'static str, &'static str),
+    /// A session on its FPS chart with the frame-drop detective open at
+    /// a second, scrolled down by the amount.
+    Detective(&'static str, u64, f32),
     /// A recording's temperature chart, scrolled down by this many points.
     Chart(&'static str, f32),
     /// Anything else done to the app, then the page scrolled this far.
@@ -223,6 +226,7 @@ const PAGE_STEPS: &[Step] = &[
     page("optimise", Go::Page(Page::Optimise)),
     page("recordings", Go::Page(Page::Recordings)),
     page("session", Go::Open("siege-hot-1.jsonl")),
+    page("detective", Go::Detective("siege-hot-1.jsonl", 200, 1100.0)),
     page(
         "compare",
         Go::Compare("siege-hot-1.jsonl", "siege-cool.jsonl"),
@@ -311,7 +315,7 @@ pub fn scroll() -> Option<f32> {
     let guard = RUN.lock().unwrap();
     let run = guard.as_ref()?;
     match run.steps.get(run.step)?.go {
-        Go::Chart(_, y) | Go::Do(_, y) => Some(y),
+        Go::Chart(_, y) | Go::Do(_, y) | Go::Detective(_, _, y) => Some(y),
         _ => None,
     }
 }
@@ -355,6 +359,13 @@ pub fn tick(app: &mut App, ctx: &egui::Context) {
                 app.go(Nav::Open(sessions.join(file)));
                 if let Some(v) = app.view.as_mut() {
                     v.tab = view::Tab::Temperature;
+                }
+            }
+            Go::Detective(file, at, _) => {
+                app.go(Nav::Open(sessions.join(file)));
+                if let Some(v) = app.view.as_mut() {
+                    v.tab = view::Tab::Fps;
+                    view::detect(v, *at);
                 }
             }
             Go::Do(f, _) => f(app),
