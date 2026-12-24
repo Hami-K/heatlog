@@ -28,6 +28,9 @@ for CPU and GPU usage, speed, memory and GPU power](docs/overview-dark.png)
 - **Explains every slowdown in plain words**: the GPU hit its heat limit, the
   fans were already flat out, the laptop was on battery, Windows Update was
   busy - and what the frame rate did meanwhile.
+- **Finds the stutter**: 1% lows, stutters and a frame time chart. Click a
+  dip to see what the recording measured at that second, and share any
+  recording as a picture.
 - **Stays out of the game**: designed to stay out of anti-cheat's way. It
   reads sensors and Windows' own frame events, never touches the game's
   process and draws no overlay.
