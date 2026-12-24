@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.1-beta.1 (unreleased)
+## 0.6.1-beta.1 (2026-12-25)
 
 ### Added
 - A Frame time chart on the session page and in Compare: the slowest frame
