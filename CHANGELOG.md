@@ -16,6 +16,9 @@
   average CPU and GPU temperatures, the verdict, and the CPU, GPU and
   memory size. Save it as a PNG or copy it. It follows the light or dark
   theme and never shows your user name, PC name or folders.
+- More games in the Library have a picture. When the game's program is not
+  known yet, heatlog uses its Xbox logo, the icon Steam keeps for it, or
+  the icon of the largest program in its folder, in that order.
 
 ### Changed
 - A stutter is now a frame at least 2.5 times as long as the usual frame time

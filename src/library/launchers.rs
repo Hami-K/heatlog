@@ -315,14 +315,18 @@ fn from_uninstall(entries: &[Uninstall]) -> Vec<Game> {
 
 // ---------------------------------------------------------------- Xbox
 
+/// An attribute of the first `tag` element, read without an XML parser:
+/// the config files are simple and written by tools.
+fn xml_attr(xml: &str, tag: &str, name: &str) -> Option<String> {
+    let start = xml.find(&format!("<{tag}"))?;
+    let rest = &xml[start..];
+    let rest = &rest[rest.find(&format!("{name}=\""))? + name.len() + 2..];
+    Some(rest[..rest.find('"')?].to_string())
+}
+
 /// The name and program in a game's MicrosoftGame.config.
 fn xbox_config(xml: &str, dir: &Path) -> Option<Game> {
-    let attr = |tag: &str, name: &str| -> Option<String> {
-        let start = xml.find(&format!("<{tag}"))?;
-        let rest = &xml[start..];
-        let rest = &rest[rest.find(&format!("{name}=\""))? + name.len() + 2..];
-        Some(rest[..rest.find('"')?].to_string())
-    };
+    let attr = |tag: &str, name: &str| xml_attr(xml, tag, name);
     let name = attr("ShellVisuals", "DefaultDisplayName")?;
     // Localised names point into resources; the folder name reads better.
     let name = match name.starts_with("ms-resource:") {
@@ -335,6 +339,66 @@ fn xbox_config(xml: &str, dir: &Path) -> Option<Game> {
         launcher: Launcher::Xbox,
         dir: dir.to_path_buf(),
     })
+}
+
+/// The square logo an Xbox game's MicrosoftGame.config names.
+pub(crate) fn xbox_logo(dir: &Path) -> Option<PathBuf> {
+    let xml = std::fs::read_to_string(dir.join("MicrosoftGame.config")).ok()?;
+    [
+        "Square150x150Logo",
+        "Square480x480Logo",
+        "Square44x44Logo",
+        "StoreLogo",
+    ]
+    .iter()
+    .filter_map(|name| xml_attr(&xml, "ShellVisuals", name))
+    .map(|file| dir.join(file))
+    .find(|path| path.is_file())
+}
+
+/// The icon Steam keeps for a game it installed, from the app ID in the
+/// manifest beside the game's folder.
+pub(crate) fn steam_icon(dir: &Path) -> Option<PathBuf> {
+    let steamapps = dir.parent()?.parent()?;
+    let id = steam_id(steamapps, &dir.file_name()?.to_string_lossy())?;
+    let root = crate::update::reg_value(r"HKLM\SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath")?;
+    icon_in_cache(&Path::new(&root).join(r"appcache\librarycache"), &id)
+}
+
+fn steam_id(steamapps: &Path, installdir: &str) -> Option<String> {
+    std::fs::read_dir(steamapps)
+        .ok()?
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("appmanifest_"))
+        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+        .find_map(|acf| {
+            let s = vdf_strings(&acf);
+            let dir = vdf_values(&s, "installdir").next()?;
+            dir.eq_ignore_ascii_case(installdir)
+                .then(|| vdf_values(&s, "appid").next().map(str::to_string))?
+        })
+}
+
+/// Older Steam keeps `<id>_icon.jpg`; newer keeps a folder per game with
+/// the icon named by its hash, beside the larger pictures.
+fn icon_in_cache(cache: &Path, id: &str) -> Option<PathBuf> {
+    let old = cache.join(format!("{id}_icon.jpg"));
+    if old.is_file() {
+        return Some(old);
+    }
+    std::fs::read_dir(cache.join(id))
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| {
+            let stem = p
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            p.extension().is_some_and(|x| x.eq_ignore_ascii_case("jpg"))
+                && stem.len() == 40
+                && stem.chars().all(|c| c.is_ascii_hexdigit())
+        })
 }
 
 fn xbox() -> Vec<Game> {
@@ -353,6 +417,48 @@ fn xbox() -> Vec<Game> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn steam_and_xbox_pictures_are_found_on_disk() {
+        let root = std::env::temp_dir().join(format!("heatlog-art-{}", std::process::id()));
+        let steamapps = root.join("steamapps");
+        let cache = root.join("librarycache");
+        std::fs::create_dir_all(steamapps.join(r"common\Hades")).unwrap();
+        std::fs::create_dir_all(cache.join("1145360")).unwrap();
+        std::fs::write(
+            steamapps.join("appmanifest_1145360.acf"),
+            "\"AppState\" { \"appid\" \"1145360\" \"installdir\" \"Hades\" }",
+        )
+        .unwrap();
+        assert_eq!(steam_id(&steamapps, "hades").as_deref(), Some("1145360"));
+        assert_eq!(steam_id(&steamapps, "Celeste"), None);
+
+        // The new layout: the hash-named picture, not header.jpg.
+        let hash = "624745d333ac54aedb1ee911013e2edb7722550e";
+        for file in ["header.jpg", &format!("{hash}.jpg")] {
+            std::fs::write(cache.join("1145360").join(file), b"").unwrap();
+        }
+        let icon = icon_in_cache(&cache, "1145360").unwrap();
+        assert_eq!(icon.file_stem().unwrap().to_string_lossy(), hash);
+        // The old layout wins when it is there.
+        std::fs::write(cache.join("1145360_icon.jpg"), b"").unwrap();
+        assert!(icon_in_cache(&cache, "1145360")
+            .unwrap()
+            .ends_with("1145360_icon.jpg"));
+
+        let content = root.join("Content");
+        std::fs::create_dir_all(content.join("Assets")).unwrap();
+        std::fs::write(
+            content.join("MicrosoftGame.config"),
+            r#"<Game><ShellVisuals DefaultDisplayName="X" Square150x150Logo="Assets\Missing.png" Square44x44Logo="Assets\Small.png"/></Game>"#,
+        )
+        .unwrap();
+        // A named logo that is not on disk is skipped for the next one.
+        assert_eq!(xbox_logo(&content), None);
+        std::fs::write(content.join(r"Assets\Small.png"), b"").unwrap();
+        assert!(xbox_logo(&content).unwrap().ends_with(r"Assets\Small.png"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn steam_manifests_give_name_and_folder() {

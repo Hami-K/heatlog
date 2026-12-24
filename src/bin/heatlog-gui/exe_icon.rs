@@ -12,6 +12,26 @@ use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, I
 /// Width, height and RGBA pixels.
 pub type Pixels = (usize, usize, Vec<u8>);
 
+/// A game's picture for the Library: the first of its icon sources that
+/// gives one, an exe's icon or a launcher's PNG or JPEG.
+pub fn of_game(game: &heatlog::library::Game) -> Option<Pixels> {
+    heatlog::library::icon_sources(game)
+        .iter()
+        .find_map(|path| {
+            let is_exe = path
+                .extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case("exe"));
+            match is_exe {
+                true => of_exe(path),
+                false => {
+                    let rgba = image::open(path).ok()?.into_rgba8();
+                    let (w, h) = rgba.dimensions();
+                    Some((w as usize, h as usize, rgba.into_raw()))
+                }
+            }
+        })
+}
+
 /// The large icon an exe carries, as Explorer shows it.
 pub fn of_exe(exe: &Path) -> Option<Pixels> {
     use windows::core::HSTRING;

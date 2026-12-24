@@ -150,6 +150,27 @@ fn collect_exes(dir: &Path, depth: u32, out: &mut Vec<String>) {
     }
 }
 
+/// Pictures that can stand for a game in the Library, best first: its own
+/// program, the launcher's logo or icon, then the biggest program in its
+/// folder, which is nearly always the game. Only files on disk are read.
+pub fn icon_sources(game: &Game) -> Vec<PathBuf> {
+    let launcher_art = match game.launcher {
+        Launcher::Xbox => launchers::xbox_logo(&game.dir),
+        Launcher::Steam => launchers::steam_icon(&game.dir),
+        _ => None,
+    };
+    let biggest = candidates(game)
+        .iter()
+        .filter_map(|name| find_file(&game.dir, name, 3))
+        .max_by_key(|p| std::fs::metadata(p).map_or(0, |m| m.len()));
+    let mut out: Vec<PathBuf> = [exe_path(game), launcher_art, biggest]
+        .into_iter()
+        .flatten()
+        .collect();
+    out.dedup();
+    out
+}
+
 /// Where the game's program is on disk: Windows keys per-program settings
 /// by full path. None for a game added by hand, which has no folder.
 pub fn exe_path(game: &Game) -> Option<PathBuf> {

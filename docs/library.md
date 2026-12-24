@@ -20,6 +20,11 @@ its files.
 | Xbox | `MicrosoftGame.config` in each `XboxGames` folder |
 | Ubisoft Connect, EA app, Battle.net | the games' entries in Windows' "Installed apps" |
 
+Each game's picture is the first of these that exists: the icon of the
+program it runs as, the square logo its Xbox `MicrosoftGame.config` names,
+the icon Steam keeps in `appcache\librarycache`, or the icon of the largest
+program in its folder. A game with none of them shows its initials.
+
 Anything else, such as the Rockstar Games Launcher, can be added by hand
 with **Add a game**: a name and the program's file name, which Task Manager
 shows (Details tab, Name column) while the game runs.

@@ -97,11 +97,7 @@ impl Library {
             }
             let hidden = saved.hidden_of(&detected);
             let games = saved.apply(detected);
-            let icons = games
-                .iter()
-                .chain(&hidden)
-                .map(|g| library::exe_path(g).and_then(|exe| exe_icon::of_exe(&exe)))
-                .collect();
+            let icons = games.iter().chain(&hidden).map(exe_icon::of_game).collect();
             let _ = tx.send((games, hidden, icons));
             ctx.request_repaint();
         });
