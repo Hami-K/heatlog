@@ -44,6 +44,8 @@
   stacks each control under its text. The Library search, game page buttons,
   Compare verdicts, Your games pickers and the sidebar make room the same
   way. The smallest window is still 880 × 600.
+- Settings > Sensors cards stay in their column when heatlog runs as
+  administrator.
 
 ### Removed
 - The command line tool (`heatlog-cli.exe`) and its terminal dashboard.

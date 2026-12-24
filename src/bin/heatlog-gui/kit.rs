@@ -824,7 +824,7 @@ pub fn setting_row(
     let width = ui.available_width();
     // Too narrow for both side by side: the control goes under its text.
     let stacked = width < TEXT_MIN + control_width + GAP;
-    let text_w = match stacked {
+    let text_w = match stacked || control_width <= 0.0 {
         true => width,
         false => width - control_width - GAP,
     };
@@ -853,8 +853,13 @@ pub fn setting_row(
             },
         )
     };
-    if stacked {
+    // No control: the text takes the row. Laying out an empty control
+    // beside it pushed the card past its column.
+    if stacked || control_width <= 0.0 {
         text(ui);
+        if control_width <= 0.0 {
+            return;
+        }
         ui.add_space(8.0);
         ui.horizontal_wrapped(control);
         return;
