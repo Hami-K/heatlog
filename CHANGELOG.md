@@ -24,6 +24,9 @@
   change because the rule changed.
 
 ### Fixed
+- Export report's confirmation and a game's folder in the Library no longer
+  show your Windows user folder: they read %APPDATA%\… or %USERPROFILE%\…
+  instead.
 - A temperature source that is still starting is no longer reported as
   missing. Right after Windows starts, PawnIO's driver, LibreHardwareMonitor's
   web server or HWiNFO's shared memory can take a while. heatlog now says

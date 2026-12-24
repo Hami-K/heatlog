@@ -76,6 +76,32 @@ pub fn short_date(at: &DateTime<Local>) -> String {
     at.format("%a, %b %-d · %H:%M").to_string()
 }
 
+/// A path as it may be shown: the user's own folders as %LOCALAPPDATA%,
+/// %APPDATA% or %USERPROFILE%, so the user name never appears.
+pub fn shown_path(path: &std::path::Path) -> String {
+    let vars = ["LOCALAPPDATA", "APPDATA", "USERPROFILE"]
+        .map(|name| (name, std::env::var(name).unwrap_or_default()));
+    hide_home(&path.display().to_string(), &vars)
+}
+
+fn hide_home(path: &str, vars: &[(&str, String)]) -> String {
+    for (name, value) in vars {
+        let prefix = value.trim_end_matches('\\');
+        let Some(head) = path.get(..prefix.len()) else {
+            continue;
+        };
+        // Whole folder names only: C:\Users\Al is not C:\Users\Alex.
+        let rest = &path[prefix.len()..];
+        if !prefix.is_empty()
+            && head.eq_ignore_ascii_case(prefix)
+            && (rest.is_empty() || rest.starts_with('\\'))
+        {
+            return format!("%{name}%{rest}");
+        }
+    }
+    path.to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -111,5 +137,22 @@ mod tests {
         assert_eq!(initials("Desktop session"), "Ds");
         assert_eq!(initials("cs2"), "cs");
         assert_eq!(initials(""), "?");
+    }
+
+    #[test]
+    fn user_folders_are_shown_as_variables() {
+        let vars = [
+            ("LOCALAPPDATA", r"C:\Users\Al\AppData\Local".to_string()),
+            ("APPDATA", r"C:\Users\Al\AppData\Roaming".to_string()),
+            ("USERPROFILE", r"C:\Users\Al".to_string()),
+        ];
+        let hide = |p: &str| hide_home(p, &vars);
+        assert_eq!(
+            hide(r"c:\users\al\AppData\Roaming\heatlog\sessions\a.html"),
+            r"%APPDATA%\heatlog\sessions\a.html"
+        );
+        assert_eq!(hide(r"C:\Users\Al\Games\X"), r"%USERPROFILE%\Games\X");
+        assert_eq!(hide(r"C:\Users\Alex\Games"), r"C:\Users\Alex\Games");
+        assert_eq!(hide(r"D:\SteamLibrary\x"), r"D:\SteamLibrary\x");
     }
 }

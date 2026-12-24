@@ -775,7 +775,7 @@ fn game_page(ui: &mut Ui, app: &mut App, game: &Game) -> Option<Nav> {
         hide_button(ui, game, act);
         if !game.dir.as_os_str().is_empty()
             && kit::outline_button(ui, format!("{}  Open folder", icons::FOLDER))
-                .on_hover_text(game.dir.display().to_string())
+                .on_hover_text(crate::names::shown_path(&game.dir))
                 .clicked()
         {
             heatlog::shell::open(&game.dir);

@@ -1335,7 +1335,7 @@ fn export_html(loaded: &Loaded) -> Result<String, String> {
     {
         Ok(()) => {
             heatlog::shell::open(&path);
-            Ok(format!("Wrote {}", path.display()))
+            Ok(format!("Wrote {}", crate::names::shown_path(&path)))
         }
         Err(e) => Err(format!("Export failed: {e:#}")),
     }
