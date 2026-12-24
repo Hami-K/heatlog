@@ -124,6 +124,8 @@ pub struct Loaded {
     /// The second picked on the FPS or frame time chart, and what the
     /// recording holds for it.
     detective: Option<slowdowns::FrameDrop>,
+    /// The share card, while it is open.
+    share: Option<crate::share::Share>,
     confirm_delete: bool,
     /// What keeps happening in this game across recordings, if anything.
     pub pattern: Option<String>,
@@ -189,6 +191,7 @@ pub fn load_session(path: &Path) -> anyhow::Result<Loaded> {
         open: None,
         moment: None,
         detective: None,
+        share: None,
         confirm_delete: false,
         pattern: None,
         offer_game: false,
@@ -234,7 +237,7 @@ pub fn verdict_color(class: &str, p: &theme::Palette) -> Color32 {
 }
 
 /// "48 min" or "23 s".
-fn length_words(secs: u64) -> String {
+pub fn length_words(secs: u64) -> String {
     match secs {
         s if s >= 60 => format!("{} min", (s + 30) / 60),
         s => format!("{s} s"),
@@ -259,7 +262,7 @@ pub fn session_view(ui: &mut Ui, loaded: &mut Loaded) -> Action {
         subtitle.push_str(gpu);
     }
     let title = names::session_title(s.game.as_deref());
-    kit::page_header(ui, &title, &subtitle, 330.0, |ui| {
+    kit::page_header(ui, &title, &subtitle, 460.0, |ui| {
         if loaded.confirm_delete {
             if kit::primary_button(ui, "Delete", egui::vec2(0.0, 36.0)).clicked() {
                 action = Action::Delete(loaded.path.clone());
@@ -274,6 +277,12 @@ pub fn session_view(ui: &mut Ui, loaded: &mut Loaded) -> Action {
                 .clicked()
             {
                 loaded.confirm_delete = true;
+            }
+            if kit::outline_button(ui, "Share card")
+                .on_hover_text("A picture of this recording's figures to save or copy")
+                .clicked()
+            {
+                open_share(loaded);
             }
             if kit::outline_button(ui, "Export report")
                 .on_hover_text("Saves the report as a web page and opens it")
@@ -339,6 +348,16 @@ pub fn session_view(ui: &mut Ui, loaded: &mut Loaded) -> Action {
     }
     ui.add_space(GAP);
     technical_ui(ui, &loaded.summary);
+    if let Some(share) = &mut loaded.share {
+        match crate::share::show(ui.ctx(), share) {
+            crate::share::Shown::Open => {}
+            crate::share::Shown::Closed => loaded.share = None,
+            crate::share::Shown::Done(result) => {
+                loaded.share = None;
+                loaded.export_status = Some(result.map(crate::Status::new));
+            }
+        }
+    }
     action
 }
 
@@ -708,6 +727,12 @@ fn timeline(ui: &mut Ui, loaded: &mut Loaded) {
     if let Some(x) = picked_at {
         detect(loaded, x.max(0.0).round() as u64);
     }
+}
+
+/// Opens the share card for this recording.
+pub fn open_share(loaded: &mut Loaded) {
+    let facts = crate::share::facts(&loaded.summary, loaded.verdict_class, &loaded.headline);
+    loaded.share = Some(crate::share::Share::new(facts));
 }
 
 /// Opens the frame-drop detective at one second of the session.

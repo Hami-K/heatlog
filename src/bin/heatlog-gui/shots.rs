@@ -23,6 +23,8 @@ enum Go {
     /// A session on its FPS chart with the frame-drop detective open at
     /// a second, scrolled down by the amount.
     Detective(&'static str, u64, f32),
+    /// A session with its share card open.
+    Share(&'static str),
     /// A recording's temperature chart, scrolled down by this many points.
     Chart(&'static str, f32),
     /// Anything else done to the app, then the page scrolled this far.
@@ -226,6 +228,7 @@ const PAGE_STEPS: &[Step] = &[
     page("optimise", Go::Page(Page::Optimise)),
     page("recordings", Go::Page(Page::Recordings)),
     page("session", Go::Open("siege-hot-1.jsonl")),
+    page("share", Go::Share("siege-hot-1.jsonl")),
     page("detective", Go::Detective("siege-hot-1.jsonl", 200, 1100.0)),
     page(
         "compare",
@@ -366,6 +369,12 @@ pub fn tick(app: &mut App, ctx: &egui::Context) {
                 if let Some(v) = app.view.as_mut() {
                     v.tab = view::Tab::Fps;
                     view::detect(v, *at);
+                }
+            }
+            Go::Share(file) => {
+                app.go(Nav::Open(sessions.join(file)));
+                if let Some(v) = app.view.as_mut() {
+                    view::open_share(v);
                 }
             }
             Go::Do(f, _) => f(app),

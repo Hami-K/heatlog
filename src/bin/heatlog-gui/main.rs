@@ -16,6 +16,7 @@ mod optimise;
 mod overview;
 mod pages;
 mod recordings;
+mod share;
 #[cfg(feature = "shots")]
 mod shots;
 mod single;
